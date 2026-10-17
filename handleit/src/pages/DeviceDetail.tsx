@@ -1,0 +1,147 @@
+import { Link, useParams } from 'react-router'
+import houseImg from '../assets/devices/house.png'
+import laptopImg from '../assets/devices/laptop.png'
+import phoneImg from '../assets/devices/phone.png'
+import { BubbleShell } from '../components/Bubble'
+import { HOME, getDevice, severity } from '../data/devices'
+
+export function DeviceDetail() {
+  const { id } = useParams()
+  const device = getDevice(id)
+
+  if (!device) {
+    return (
+      <main className="page">
+        <Link to="/" className="back">← Back to network</Link>
+        <h1>Device not found</h1>
+        <p className="lede">No device with the id “{id}” is on this network.</p>
+      </main>
+    )
+  }
+
+  const img = device.kind === 'laptop' ? laptopImg : phoneImg
+  const fields: [string, string][] = [
+    ['IP address', device.ip],
+    ['MAC address', device.mac],
+    ['Operating system', device.os],
+    ['Monitored by', device.source + (device.agentId ? ` · ID ${device.agentId}` : '')],
+    ['Network name', HOME.network],
+    ['Last seen', `${device.lastSeen} · ${device.status === 'online' ? 'Connected' : 'Disconnected'}`],
+  ]
+
+  return (
+    <main className="page">
+      <div className="detail-top">
+        <Link to="/" className="back">← Back to network</Link>
+        <span className="eyebrow">04 / Device details</span>
+      </div>
+
+      <div className="detail-title">
+        <h1>{device.name}</h1>
+        <span className="sc-status">
+          <span className={`dot ${device.status}`} aria-hidden />
+          {device.status === 'online' ? 'Online' : 'Offline'}
+        </span>
+      </div>
+      <p className="lede">Connection, identity and security status on your home network.</p>
+
+      <div className="detail-grid">
+        <section className={`device-panel${device.status === 'offline' ? ' offline' : ''}`}>
+          <div className="bubble-btn static" style={{ width: 170, height: 170 }}>
+            <div className="float">
+              <BubbleShell state="form" />
+              <img className={`device-img ${device.kind}`} src={img} alt="" />
+            </div>
+            <span className="floor" />
+          </div>
+          <div className="node-label">
+            <span className="name">{device.kind === 'laptop' ? 'Laptop' : 'Phone'}</span>
+            <span className="mono muted small">{device.ip}</span>
+          </div>
+        </section>
+
+        <section>
+          <h2>Connection details</h2>
+          <dl className="fields">
+            {fields.map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd className="mono">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      </div>
+
+      <section className="alerts">
+        <div className="section-head">
+          <h2>Recent alerts</h2>
+          <span className="eyebrow faint">Last 24 hours</span>
+        </div>
+        {device.alerts.length === 0 ? (
+          <p className="muted empty">No alerts in the last 24 hours.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Severity</th>
+                <th>Rule</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {device.alerts.map((a) => {
+                const sev = severity(a.level)
+                return (
+                  <tr key={a.id}>
+                    <td className="mono">{a.time}</td>
+                    <td>
+                      <span className={`sev sev-${sev}`}>{sev}</span> <span className="mono muted small">lvl {a.level}</span>
+                    </td>
+                    <td className="mono">{a.ruleId}</td>
+                    <td>{a.description}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+        <p className="mono faint small note">Severity comes from the Wazuh rule level. Plain-language AI explanations arrive in build step 8.</p>
+      </section>
+
+      <section className="conn">
+        <div className="section-head">
+          <h2>Connected to home</h2>
+          <span className="eyebrow faint">Local connection</span>
+        </div>
+        <div className="conn-row">
+          <div className="conn-end">
+            <img src={houseImg} alt="" width={44} />
+            <div>
+              <div>{HOME.name}</div>
+              <div className="mono muted small">{HOME.ip}</div>
+            </div>
+          </div>
+          <div className={`conn-line${device.status === 'offline' ? ' off' : ''}`}>
+            <span className="mono muted small">{device.source}</span>
+          </div>
+          <div className="conn-end">
+            <img src={img} alt="" width={44} />
+            <div>
+              <div>{device.name}</div>
+              <div className="mono muted small">{device.ip}</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer className="pagefoot">
+        <span>
+          <span className="mono foot-key">Device view</span> The selected device keeps its identity and status. Return to the network to explore another.
+        </span>
+        <span className="mono faint">Mock data</span>
+      </footer>
+    </main>
+  )
+}

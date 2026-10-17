@@ -1,0 +1,146 @@
+import { motion, useReducedMotion } from 'motion/react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+import houseImg from '../assets/devices/house.png'
+import { DeviceNode } from '../components/DeviceNode'
+import { HOME, devices } from '../data/devices'
+
+const HOUSE_POS = { x: 50, y: 50 }
+const BURST_MS = 560
+
+function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null)
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, size] as const
+}
+
+export function NetworkMap() {
+  const navigate = useNavigate()
+  const reduceMotion = useReducedMotion()
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [bursting, setBursting] = useState<string | null>(null)
+  const [mapRef, { w, h }] = useSize<HTMLDivElement>()
+  const timer = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  const bubble = Math.round(Math.min(150, Math.max(84, w * 0.15)))
+  const houseR = bubble * 0.5
+  const online = devices.filter((d) => d.status === 'online').length
+  const focus = devices.find((d) => d.id === (bursting ?? hovered))
+
+  function select(id: string) {
+    if (bursting) return
+    setBursting(id)
+    timer.current = window.setTimeout(() => navigate(`/devices/${id}`), reduceMotion ? 0 : BURST_MS)
+  }
+
+  const hx = (HOUSE_POS.x / 100) * w
+  const hy = (HOUSE_POS.y / 100) * h
+
+  return (
+    <main className="page">
+      <p className="eyebrow">01 / Overview</p>
+      <div className="title-row">
+        <div>
+          <h1>Your home, connected.</h1>
+          <p className="lede">A local view of the devices connected to your home network.</p>
+        </div>
+        <div className="title-meta">
+          <span className="mono">
+            {String(devices.length).padStart(2, '0')} devices &nbsp;/&nbsp; {String(online).padStart(2, '0')} online
+          </span>
+          <span className="legend">
+            <span><span className="dot online" aria-hidden /> Online</span>
+            <span><span className="dot offline" aria-hidden /> Offline</span>
+          </span>
+        </div>
+      </div>
+      <p className="eyebrow faint">Local network map</p>
+
+      <div className="map" ref={mapRef} style={{ ['--bubble' as string]: `${bubble}px` }}>
+        <svg className="links" width={w} height={h} aria-hidden>
+          {w > 0 &&
+            devices.map((d) => {
+              const dx = (d.position.x / 100) * w
+              const dy = (d.position.y / 100) * h
+              const len = Math.hypot(dx - hx, dy - hy)
+              const ux = (dx - hx) / len
+              const uy = (dy - hy) / len
+              const x1 = hx + ux * houseR
+              const y1 = hy + uy * houseR
+              const x2 = dx - ux * (bubble / 2 + 4)
+              const y2 = dy - uy * (bubble / 2 + 4)
+              const isFocus = focus?.id === d.id
+              const dim = focus && !isFocus
+              const off = d.status === 'offline'
+              return (
+                <g key={d.id} className={`link${isFocus ? ' focus' : ''}${dim ? ' dim' : ''}${off ? ' off' : ''}`}>
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} />
+                  {!off && !reduceMotion && (
+                    <circle r={2.2} className="packet">
+                      <animate attributeName="cx" values={`${x2};${x1}`} dur={`${2.8 + d.position.y / 60}s`} repeatCount="indefinite" />
+                      <animate attributeName="cy" values={`${y2};${y1}`} dur={`${2.8 + d.position.y / 60}s`} repeatCount="indefinite" />
+                      <animate attributeName="opacity" values="0;.8;.8;0" dur={`${2.8 + d.position.y / 60}s`} repeatCount="indefinite" />
+                    </circle>
+                  )}
+                </g>
+              )
+            })}
+        </svg>
+
+        <div className="house" style={{ left: `${HOUSE_POS.x}%`, top: `${HOUSE_POS.y}%`, width: bubble * 1.05 }}>
+          <motion.img
+            src={houseImg}
+            alt=""
+            draggable={false}
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 200, damping: 16 }}
+          />
+          <span className="floor" />
+          <div className="node-label">
+            <span className="name">{HOME.name}</span>
+            <span className="mono muted small">{HOME.ip}</span>
+          </div>
+        </div>
+
+        {w > 0 &&
+          devices.map((d, i) => (
+            <DeviceNode
+              key={d.id}
+              device={d}
+              index={i}
+              size={bubble}
+              hovered={hovered === d.id}
+              bursting={bursting === d.id}
+              onHover={(id) => !bursting && setHovered(id)}
+              onSelect={select}
+            />
+          ))}
+      </div>
+
+      <p className="hint" aria-live="polite">
+        {bursting && focus
+          ? `The bubble bursts, then opens ${focus.name}'s details.`
+          : focus
+            ? `${focus.name} is highlighted. Its connection remains visible.`
+            : 'Hover over a device to see its status. Select it to explore details.'}
+      </p>
+
+      <footer className="pagefoot">
+        <span>
+          <span className="mono foot-key">Explore</span> Four devices. One home. Hover for status, click for details.
+        </span>
+        <span className="mono faint">Mock data · build steps 1–4</span>
+      </footer>
+    </main>
+  )
+}
