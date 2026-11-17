@@ -1,0 +1,35 @@
+"""Application settings, loaded from backend/.env."""
+
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/.env, resolved from this file so it loads from any working directory
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
+
+class Settings(BaseSettings):
+    """Typed settings. Each field reads the upper-case variable of the same name."""
+
+    # env_ignore_empty: a blank `NAME=` line in .env falls back to the default below
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE, env_file_encoding="utf-8", env_ignore_empty=True
+    )
+
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    # Wazuh Server API (manager, port 55000). SecretStr keeps the password out of logs.
+    wazuh_api_url: str = ""
+    wazuh_api_user: str = ""
+    wazuh_api_password: SecretStr = SecretStr("")
+    wazuh_verify_ssl: bool = False  # the lab manager uses a self-signed certificate
+    wazuh_alerts_path: str = ""
+
+    # SQLite file holding ingested alerts; defaults to backend/handleit.db
+    database_path: str = str(ENV_FILE.parent / "handleit.db")
+
+
+settings = Settings()

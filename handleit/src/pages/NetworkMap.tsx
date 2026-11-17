@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import houseImg from '../assets/devices/house.png'
 import { DeviceNode } from '../components/DeviceNode'
-import { HOME, devices } from '../data/devices'
+import { HOME } from '../data/devices'
+import { useDevices } from '../data/useDevices'
 
 const HOUSE_POS = { x: 50, y: 50 }
 const BURST_MS = 560
@@ -24,6 +25,7 @@ function useSize<T extends HTMLElement>() {
 export function NetworkMap() {
   const navigate = useNavigate()
   const reduceMotion = useReducedMotion()
+  const { devices, loading, error } = useDevices()
   const [hovered, setHovered] = useState<string | null>(null)
   const [bursting, setBursting] = useState<string | null>(null)
   const [mapRef, { w, h }] = useSize<HTMLDivElement>()
@@ -128,18 +130,22 @@ export function NetworkMap() {
       </div>
 
       <p className="hint" aria-live="polite">
-        {bursting && focus
-          ? `The bubble bursts, then opens ${focus.name}'s details.`
-          : focus
-            ? `${focus.name} is highlighted. Its connection remains visible.`
-            : 'Hover over a device to see its status. Select it to explore details.'}
+        {loading
+          ? 'Loading devices…'
+          : error
+            ? `Could not load devices. ${error}`
+            : bursting && focus
+              ? `The bubble bursts, then opens ${focus.name}'s details.`
+              : focus
+                ? `${focus.name} is highlighted. Its connection remains visible.`
+                : 'Hover over a device to see its status. Select it to explore details.'}
       </p>
 
       <footer className="pagefoot">
         <span>
-          <span className="mono foot-key">Explore</span> Four devices. One home. Hover for status, click for details.
+          <span className="mono foot-key">Explore</span> Your devices. One home. Hover for status, click for details.
         </span>
-        <span className="mono faint">Mock data · build steps 1–4</span>
+        <span className="mono faint">Windows: live from Wazuh · Android: mock data</span>
       </footer>
     </main>
   )

@@ -3,11 +3,23 @@ import houseImg from '../assets/devices/house.png'
 import laptopImg from '../assets/devices/laptop.png'
 import phoneImg from '../assets/devices/phone.png'
 import { BubbleShell } from '../components/Bubble'
-import { HOME, getDevice, severity } from '../data/devices'
+import { HOME, severity } from '../data/devices'
+import { useDevices } from '../data/useDevices'
 
 export function DeviceDetail() {
   const { id } = useParams()
-  const device = getDevice(id)
+  const { devices, loading, error } = useDevices()
+  const device = devices.find((d) => d.id === id)
+
+  if (loading || error) {
+    return (
+      <main className="page">
+        <Link to="/" className="back">← Back to network</Link>
+        <h1>{loading ? 'Loading device…' : 'Could not load devices'}</h1>
+        {error && <p className="lede">{error}</p>}
+      </main>
+    )
+  }
 
   if (!device) {
     return (
@@ -76,7 +88,9 @@ export function DeviceDetail() {
       <section className="alerts">
         <div className="section-head">
           <h2>Recent alerts</h2>
-          <span className="eyebrow faint">Last 24 hours</span>
+          <span className="eyebrow faint">
+            Last 24 hours · {device.alertCounts.high} high · {device.alertCounts.medium} medium · {device.alertCounts.low} low
+          </span>
         </div>
         {device.alerts.length === 0 ? (
           <p className="muted empty">No alerts in the last 24 hours.</p>
@@ -140,7 +154,7 @@ export function DeviceDetail() {
         <span>
           <span className="mono foot-key">Device view</span> The selected device keeps its identity and status. Return to the network to explore another.
         </span>
-        <span className="mono faint">Mock data</span>
+        <span className="mono faint">{device.mock ? 'Mock data' : 'Live from Wazuh'}</span>
       </footer>
     </main>
   )
