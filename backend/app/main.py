@@ -1,3 +1,5 @@
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -5,10 +7,21 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.devices import list_devices
-from app.wazuh_client import WazuhError
+from app.devices import DevicesUnavailable, device_posture, list_devices
+from app.headwind_poller import start_in_background
 
-app = FastAPI(title="handleit API")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Run the Headwind poller for as long as the API is up."""
+    stop = start_in_background()
+    yield
+    stop.set()
+
+
+app = FastAPI(title="handleit API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,11 +39,20 @@ def health() -> dict[str, str]:
 
 @app.get("/api/devices")
 def devices() -> list[dict]:
-    """All devices in the frontend's `Device` shape; 502 if Wazuh cannot be queried."""
+    """All devices in the frontend's `Device` shape; 502 only if every source is down."""
     try:
         return list_devices()
-    except WazuhError as exc:
+    except DevicesUnavailable as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/devices/{device_id}/posture")
+def posture(device_id: str) -> dict:
+    """Current posture and recent posture events of a Headwind phone; 404 otherwise."""
+    result = device_posture(device_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"No posture data for device {device_id}")
+    return result
 
 
 if __name__ == "__main__":

@@ -1,44 +1,80 @@
-"""Build the device list served by GET /api/devices.
+"""Build the device list served by GET /api/devices, and each phone's posture.
 
 Each device has the shape of the frontend's `Device` type (src/data/devices.ts).
-Windows devices are live: identity from the Wazuh Server API, alerts from
-SQLite. Android devices are mock data and flagged `mock: true`.
+- Windows devices: identity from the Wazuh Server API, alerts from SQLite.
+- Android devices: identity from Headwind MDM, posture events from SQLite.
+A field no source provides is None (null in JSON); the UI shows "—".
 """
 
-import copy
+import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
+from app import headwind_client, wazuh_client
 from app.config import settings
 from app.db import connect
-from app.mock_devices import MOCK_ANDROID_DEVICES
+from app.headwind_client import HeadwindClient, HeadwindError
+from app.posture import cap
 from app.severity import severity_from_level
-from app.wazuh_client import Agent, WazuhClient, WazuhError, client_from_settings
+from app.wazuh_client import Agent, WazuhClient, WazuhError
+
+log = logging.getLogger("handleit.devices")
 
 ALERT_WINDOW = timedelta(hours=24)
-# Wazuh has no idea where a device sits on the map: slots are given in agent order.
+POSTURE_EVENT_LIMIT = 50
+HEADWIND_ID_PREFIX = "hw-"
+# No source knows where a device sits on the map: slots are given in list order.
 WINDOWS_SLOTS = [(22, 25), (78, 25), (50, 14), (8, 50), (92, 50)]
+PHONE_SLOTS = [(22, 76), (78, 76), (8, 88), (92, 88)]
 
-_client: WazuhClient | None = None  # reused so its login token stays cached
+_wazuh: WazuhClient | None = None  # clients are reused so their login tokens stay cached
+_headwind: HeadwindClient | None = None
 _mac_cache: dict[str, str] = {}  # agent id -> MAC; a MAC does not change
 
 
+class DevicesUnavailable(RuntimeError):
+    """Raised when neither Wazuh nor Headwind could be queried."""
+
+
 def list_devices() -> list[dict]:
-    """Return every device: live Windows agents first, then mock Android devices."""
-    global _client
-    if _client is None:
-        _client = client_from_settings()
-    agents = _client.get_agents()
+    """Return Windows devices, then Android devices.
+
+    If one source is down its devices are left out and the reason is logged;
+    only when both are down is DevicesUnavailable raised.
+    """
+    now = datetime.now(timezone.utc)
     conn = connect(settings.database_path)
+    errors = []
     try:
-        now = datetime.now(timezone.utc)
-        windows = [
-            windows_device(agent, slot, _mac_for(_client, agent), recent_alerts(conn, agent.id, now), now)
-            for slot, agent in enumerate(agents)
-        ]
+        try:
+            windows = windows_devices(conn, now)
+        except WazuhError as exc:
+            log.warning("Wazuh devices left out: %s", exc)
+            windows, errors = [], errors + [f"Wazuh: {exc}"]
+        try:
+            phones = headwind_devices(conn, now)
+        except HeadwindError as exc:
+            log.warning("Headwind devices left out: %s", exc)
+            phones, errors = [], errors + [f"Headwind: {exc}"]
     finally:
         conn.close()
-    return windows + mock_android_devices()
+    if len(errors) == 2:
+        raise DevicesUnavailable(" / ".join(errors))
+    return windows + phones
+
+
+# ---- Windows (Wazuh) ----
+
+def windows_devices(conn: sqlite3.Connection, now: datetime) -> list[dict]:
+    """Return one device per Wazuh agent, with its last 24 hours of alerts."""
+    global _wazuh
+    if _wazuh is None:
+        _wazuh = wazuh_client.client_from_settings()
+    return [
+        windows_device(agent, slot, _mac_for(_wazuh, agent), recent_alerts(conn, agent.id, now), now)
+        for slot, agent in enumerate(_wazuh.get_agents())
+    ]
 
 
 def _mac_for(client: WazuhClient, agent: Agent) -> str:
@@ -62,8 +98,8 @@ def windows_device(agent: Agent, slot: int, mac: str, alerts: list[dict], now: d
         "name": agent.name,
         "kind": "laptop",  # Wazuh does not report the form factor
         "os": agent.os_name,
-        "ip": agent.ip,
-        "mac": mac or "Unknown",
+        "ip": agent.ip or None,
+        "mac": mac or None,
         "status": "online" if agent.status == "active" else "offline",
         "source": "Wazuh agent",
         "agentId": agent.id,
@@ -73,14 +109,6 @@ def windows_device(agent: Agent, slot: int, mac: str, alerts: list[dict], now: d
         "alertCounts": alert_counts(alerts),
         "mock": False,
     }
-
-
-def mock_android_devices() -> list[dict]:
-    """Return the mock Android devices with their alert counts filled in."""
-    devices = copy.deepcopy(MOCK_ANDROID_DEVICES)
-    for device in devices:
-        device["alertCounts"] = alert_counts(device["alerts"])
-    return devices
 
 
 def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> list[dict]:
@@ -95,7 +123,7 @@ def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> lis
     return [
         {
             "id": row["wazuh_alert_id"],
-            "time": datetime.fromisoformat(row["timestamp"]).astimezone().strftime("%H:%M"),
+            "time": local_time(row["timestamp"]),
             "level": row["rule_level"],
             "ruleId": row["rule_id"],
             "description": row["rule_description"],
@@ -103,6 +131,114 @@ def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> lis
         for row in rows
     ]
 
+
+# ---- Android (Headwind) ----
+
+def headwind_devices(conn: sqlite3.Connection, now: datetime) -> list[dict]:
+    """Return one device per Headwind device, with posture event counts for 24 hours."""
+    global _headwind
+    if _headwind is None:
+        _headwind = headwind_client.client_from_settings()
+    phones = []
+    for slot, device in enumerate(_headwind.search_devices()):
+        number = device.get("number")
+        if isinstance(number, str) and number:
+            phones.append(headwind_device(device, slot, posture_counts(conn, number, now), now))
+    return phones
+
+
+def headwind_device(device: dict, slot: int, counts: dict[str, int], now: datetime) -> dict:
+    """Turn one Headwind device into a frontend `Device`.
+
+    Headwind sends no LAN IP or MAC, so both are None. Its posture changes are
+    served by /api/devices/{id}/posture, so `alerts` stays empty.
+    """
+    x, y = PHONE_SLOTS[slot % len(PHONE_SLOTS)]
+    info = device.get("info") if isinstance(device.get("info"), dict) else {}
+    android = cap(device.get("androidVersion") or info.get("androidVersion"))
+    last_update = millis_to_datetime(device.get("lastUpdate"))
+    online = last_update is not None and (
+        now - last_update <= timedelta(minutes=settings.headwind_offline_minutes)
+    )
+    return {
+        "id": HEADWIND_ID_PREFIX + device["number"],
+        "name": cap(device.get("description")) or device["number"],
+        "kind": "phone",
+        "os": f"Android {android}" if android else None,
+        "ip": None,
+        "mac": None,
+        "status": "online" if online else "offline",
+        "source": "Headwind MDM",
+        "lastSeen": last_seen(last_update.isoformat() if last_update else "", now),
+        "position": {"x": x, "y": y},
+        "alerts": [],
+        "alertCounts": counts,
+        "mock": False,
+    }
+
+
+def posture_counts(conn: sqlite3.Connection, number: str, now: datetime) -> dict[str, int]:
+    """Count a device's posture events in the last 24 hours, per severity."""
+    counts = {"low": 0, "medium": 0, "high": 0}
+    rows = conn.execute(
+        "SELECT severity, COUNT(*) AS n FROM posture_events "
+        "WHERE device_number = ? AND timestamp >= ? GROUP BY severity",
+        (number, (now - ALERT_WINDOW).isoformat()),
+    )
+    for row in rows:
+        counts[row["severity"]] = row["n"]
+    return counts
+
+
+def device_posture(device_id: str) -> dict | None:
+    """Return a phone's current posture and recent posture events, or None if unknown.
+
+    Read from SQLite only (the poller's last snapshot), so it never calls Headwind.
+    """
+    if not device_id.startswith(HEADWIND_ID_PREFIX):
+        return None
+    number = device_id.removeprefix(HEADWIND_ID_PREFIX)
+    conn = connect(settings.database_path)
+    try:
+        row = conn.execute(
+            "SELECT taken_at, snapshot_json FROM headwind_snapshots WHERE device_number = ?",
+            (number,),
+        ).fetchone()
+        if row is None:
+            return None
+        snap = json.loads(row["snapshot_json"])
+        events = conn.execute(
+            "SELECT id, event_type, rule_id, level, severity, timestamp, summary "
+            "FROM posture_events WHERE device_number = ? ORDER BY id DESC LIMIT ?",
+            (number, POSTURE_EVENT_LIMIT),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {
+        "current": {
+            "androidVersion": snap.get("android_version"),
+            "patchLevel": None,  # Headwind does not report the security patch level
+            "appCount": len(snap["apps"]) if snap.get("apps") is not None else None,
+            "lastSync": snap.get("last_update"),
+            "polledAt": row["taken_at"],
+        },
+        "events": [
+            {
+                "id": e["id"],
+                "time": local_time(e["timestamp"]),
+                "timestamp": e["timestamp"],
+                "eventType": e["event_type"],
+                "ruleId": e["rule_id"],
+                "level": e["level"],
+                "severity": e["severity"],
+                "summary": e["summary"],
+            }
+            for e in events
+        ],
+    }
+
+
+# ---- Shared ----
 
 def alert_counts(alerts: list[dict]) -> dict[str, int]:
     """Count alerts per severity; severity comes only from the Wazuh rule level."""
@@ -112,8 +248,20 @@ def alert_counts(alerts: list[dict]) -> dict[str, int]:
     return counts
 
 
+def millis_to_datetime(millis) -> datetime | None:
+    """Turn Headwind's epoch milliseconds into a UTC datetime, or None."""
+    if not isinstance(millis, (int, float)) or millis <= 0:
+        return None
+    return datetime.fromtimestamp(millis / 1000, timezone.utc)
+
+
+def local_time(timestamp: str) -> str:
+    """Show an ISO timestamp as HH:mm in the server's local time."""
+    return datetime.fromisoformat(timestamp).astimezone().strftime("%H:%M")
+
+
 def last_seen(last_keep_alive: str, now: datetime) -> str:
-    """Describe how long ago the agent last reported, e.g. 'Now' or '5 min ago'."""
+    """Describe how long ago a device last reported, e.g. 'Now' or '5 min ago'."""
     if not last_keep_alive:
         return "Never"
     minutes = int((now - datetime.fromisoformat(last_keep_alive)).total_seconds() // 60)

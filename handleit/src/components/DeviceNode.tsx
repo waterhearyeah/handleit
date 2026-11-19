@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import laptopImg from '../assets/devices/laptop.png'
 import phoneImg from '../assets/devices/phone.png'
-import { maxLevel, severity, type Device } from '../data/devices'
+import { maxLevel, show, topSeverity, type Device } from '../data/devices'
 import { BubbleShell, BurstDroplets } from './Bubble'
 
 interface Props {
@@ -60,7 +60,7 @@ export function DeviceNode({ device, size, hovered, bursting, index, onHover, on
 
       <div className="node-label">
         <span className="name">{device.name}</span>
-        <span className="mono muted small">{device.ip}</span>
+        <span className="mono muted small">{show(device.ip)}</span>
       </div>
 
       <AnimatePresence>
@@ -74,7 +74,10 @@ export function DeviceNode({ device, size, hovered, bursting, index, onHover, on
 
 function StatusCard({ device, side, size, bursting }: { device: Device; side: 'left' | 'right'; size: number; bursting: boolean }) {
   const lvl = maxLevel(device)
-  const sev = severity(lvl)
+  const sev = topSeverity(device.alertCounts)
+  const { low, medium, high } = device.alertCounts
+  const total = low + medium + high
+  const noun = device.source === 'Headwind MDM' ? 'posture event' : 'alert'
   const gap = size / 2 + 14
   return (
     <motion.div
@@ -94,13 +97,13 @@ function StatusCard({ device, side, size, bursting }: { device: Device; side: 'l
         </span>
       </div>
       <div className="mono muted small">
-        {device.os} · {device.source.replace(' agent', '')}
+        {show(device.os)} · {device.source.replace(' agent', '')}
         {device.agentId ? ` ${device.agentId}` : ''}
       </div>
       <div className="sc-alerts">
         <span className={`sev sev-${sev}`}>{sev === 'none' ? 'clear' : sev}</span>
         <span className="mono small">
-          {device.alerts.length} alert{device.alerts.length === 1 ? '' : 's'} · 24h
+          {total} {noun}{total === 1 ? '' : 's'} · 24h
           {lvl > 0 && <> · max lvl {lvl}</>}
         </span>
       </div>

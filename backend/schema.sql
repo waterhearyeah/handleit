@@ -36,14 +36,28 @@ CREATE TABLE IF NOT EXISTS ingest_state (
     head    BLOB NOT NULL       -- first bytes of the file, to detect rotation
 );
 
--- Minimal for now; filled in by later tasks.
+-- One row per posture change detected by comparing Headwind snapshots.
 CREATE TABLE IF NOT EXISTS posture_events (
-    id          INTEGER PRIMARY KEY,
-    device_id   INTEGER NOT NULL REFERENCES devices (id),
-    timestamp   TEXT NOT NULL,
-    kind        TEXT NOT NULL,
-    detail      TEXT
+    id            INTEGER PRIMARY KEY,
+    device_number TEXT NOT NULL,      -- Headwind device number, e.g. realphone
+    event_type    TEXT NOT NULL,      -- app_installed, device_offline, ...
+    rule_id       TEXT NOT NULL,      -- fixed per event type (app/posture.py RULES)
+    level         INTEGER NOT NULL,   -- fixed per event type
+    severity      TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high')),
+    timestamp     TEXT NOT NULL,      -- UTC ISO 8601, when the change was detected
+    summary       TEXT NOT NULL,      -- from a fixed template
+    details_json  TEXT NOT NULL DEFAULT '{}'
 );
+CREATE INDEX IF NOT EXISTS idx_posture_device_time ON posture_events (device_number, timestamp);
+
+-- The last normalised snapshot of each Headwind device, compared on the next poll.
+CREATE TABLE IF NOT EXISTS headwind_snapshots (
+    device_number TEXT PRIMARY KEY,
+    taken_at      TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL      -- {"apps", "android_version", "last_update", "online"}
+);
+
+-- Minimal for now; filled in by later tasks.
 
 CREATE TABLE IF NOT EXISTS incidents (
     id          INTEGER PRIMARY KEY,

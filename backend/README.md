@@ -59,20 +59,115 @@ For live data, keep three things running: Docker Desktop with the Wazuh
 manager, `python -m app.main`, and `python -m app.ingester` (the API only
 serves alerts the ingester has already stored).
 
+## Headwind MDM (Android)
+
+The backend reads Android devices from the Headwind MDM server. It is
+read-only: it calls only Headwind's login and device search endpoints.
+
+Fill these in `.env`:
+
+| Variable | Meaning |
+|---|---|
+| `HEADWIND_URL` | Server address, e.g. `http://<headwind-ip>` (the client adds `/rest`) |
+| `HEADWIND_USER` / `HEADWIND_PASSWORD` | A Headwind web panel user; the plain password, the client hashes it |
+| `HEADWIND_POLL_SECONDS` | How often devices are polled (default 300) |
+| `HEADWIND_OFFLINE_MINUTES` | A device is offline after this long without an update (default 15) |
+
+Check the connection, and save a redacted sample for reference:
+
+```powershell
+python -m app.headwind_client                # number, status and last update per device
+python -m app.headwind_client --save-sample  # writes samples/headwind_devices.json
+```
+
+The sample replaces IMEI, serial, phone number, SIM ids, MAC, Android
+device id, public IP and GPS position with `<redacted>`.
+
+### Posture events
+
+Headwind reports what a device looks like now, not what happened. The
+poller (`app/headwind_poller.py`) runs inside the API process and, every
+`HEADWIND_POLL_SECONDS`, reduces each device to a snapshot (installed apps
+with versions, Android version, last sync time, online) and compares it with
+the previous snapshot stored in `headwind_snapshots`. Each difference becomes
+a `posture_events` row. The first snapshot of a device is a baseline and
+gives no events, and a restart never repeats events.
+
+Severity is fixed per event type in `RULES` in `app/posture.py`, never by AI:
+
+| Event | rule_id | level | Severity |
+|---|---|---|---|
+| app_installed | 100101 | 5 | low |
+| app_removed | 100102 | 3 | low |
+| app_updated | 100103 | 3 | low |
+| os_version_changed | 100110 | 5 | low |
+| device_offline (no sync for `HEADWIND_OFFLINE_MINUTES`) | 100130 | 7 | medium |
+| device_online | 100131 | 3 | low |
+
+```powershell
+python -m app.headwind_poller --once   # poll once without starting the API
+```
+
 ## API
+
+Full types are in `api-contract.md`.
 
 | Route | Returns |
 |---|---|
 | `GET /api/health` | `{"status": "ok"}` |
-| `GET /api/devices` | Every device, in the frontend's `Device` shape. `502` with a reason if Wazuh cannot be queried |
+| `GET /api/devices` | Every device, in the frontend's `Device` shape |
+| `GET /api/devices/{id}/posture` | A Headwind phone's current posture and recent posture events; `404` for other devices |
 
 `/api/devices` (`app/devices.py`) merges:
 
 - **Windows devices**, live: identity from the Wazuh Server API
   (`GET /agents`), MAC from the agent inventory (`/syscollector`), and the
   last 24 hours of alerts plus `alertCounts` per severity from SQLite.
-- **Android devices**, mock data from `app/mock_devices.py`, flagged
-  `"mock": true` until Headwind MDM is connected.
+- **Android devices**, live: identity from Headwind (`kind` "phone",
+  `source` "Headwind MDM"), online when the last update is within
+  `HEADWIND_OFFLINE_MINUTES`, and `alertCounts` from the last 24 hours of
+  posture events. `ip` and `mac` are `null` because Headwind does not send them.
 
-Wazuh cannot supply two fields, so the backend sets them: `kind` is always
-`laptop` for a Windows agent, and `position` is a fixed map slot per agent.
+If Wazuh or Headwind is down, its devices are left out and the reason is
+logged; the API answers `502` only when both are down.
+
+No source says where a device sits on the map, so `position` is a fixed
+slot per device. Wazuh does not report the form factor, so every Windows
+agent is a `laptop`.
+
+### How to verify
+
+With the Headwind containers running, start the API and the React app,
+then:
+
+```powershell
+curl http://localhost:5173/api/devices                       # phones with "source": "Headwind MDM"
+curl http://localhost:5173/api/devices/hw-realphone/posture  # current posture and events
+```
+
+Open `http://localhost:5173/devices/hw-realphone`: the page shows a
+"Device posture" panel. To see an event, change something on a phone (for
+example update an app from the configuration), wait for it to sync and for
+the next poll, then reload the page.
+
+## Known limitations
+
+- **Plain HTTP to Headwind.** The lab server has no TLS, so the login and
+  device data cross the network unencrypted.
+- **MD5 login hash.** Headwind's login requires the uppercase MD5 of the
+  password. MD5 is Headwind's protocol, not a secure hash; over plain HTTP
+  the hash works as well as the password itself.
+- **Fields Headwind does not provide:** app display name, install source
+  (Play Store or not), security patch level, USB debugging, developer
+  options, LAN IP and MAC. The matching events (patch level outdated, USB
+  debugging on, developer options on, app installed outside Play Store)
+  cannot be raised, and the API returns `null` for these fields.
+- **App list may be partial.** Headwind appears to report only the apps in
+  the device's configuration, so an app installed outside it may not show
+  up as `app_installed`.
+- **Polling delay.** Posture events are detected up to
+  `HEADWIND_POLL_SECONDS` (default 300 s) after the change, plus the time
+  the device takes to sync with Headwind.
+- **Untrusted text.** Package names and versions come from the device and
+  could contain attacker-chosen text. They are capped at 200 characters and
+  stored only as data, never placed inside an AI instruction.

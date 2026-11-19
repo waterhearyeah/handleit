@@ -3,7 +3,8 @@ import houseImg from '../assets/devices/house.png'
 import laptopImg from '../assets/devices/laptop.png'
 import phoneImg from '../assets/devices/phone.png'
 import { BubbleShell } from '../components/Bubble'
-import { HOME, severity } from '../data/devices'
+import { PosturePanel } from '../components/PosturePanel'
+import { HOME, severity, show } from '../data/devices'
 import { useDevices } from '../data/useDevices'
 
 export function DeviceDetail() {
@@ -33,9 +34,9 @@ export function DeviceDetail() {
 
   const img = device.kind === 'laptop' ? laptopImg : phoneImg
   const fields: [string, string][] = [
-    ['IP address', device.ip],
-    ['MAC address', device.mac],
-    ['Operating system', device.os],
+    ['IP address', show(device.ip)],
+    ['MAC address', show(device.mac)],
+    ['Operating system', show(device.os)],
     ['Monitored by', device.source + (device.agentId ? ` · ID ${device.agentId}` : '')],
     ['Network name', HOME.network],
     ['Last seen', `${device.lastSeen} · ${device.status === 'online' ? 'Connected' : 'Disconnected'}`],
@@ -68,7 +69,7 @@ export function DeviceDetail() {
           </div>
           <div className="node-label">
             <span className="name">{device.kind === 'laptop' ? 'Laptop' : 'Phone'}</span>
-            <span className="mono muted small">{device.ip}</span>
+            <span className="mono muted small">{show(device.ip)}</span>
           </div>
         </section>
 
@@ -85,6 +86,9 @@ export function DeviceDetail() {
         </section>
       </div>
 
+      {device.source === 'Headwind MDM' ? (
+        <PosturePanel deviceId={device.id} counts={device.alertCounts} />
+      ) : (
       <section className="alerts">
         <div className="section-head">
           <h2>Recent alerts</h2>
@@ -123,6 +127,7 @@ export function DeviceDetail() {
         )}
         <p className="mono faint small note">Severity comes from the Wazuh rule level. Plain-language AI explanations arrive in build step 8.</p>
       </section>
+      )}
 
       <section className="conn">
         <div className="section-head">
@@ -144,7 +149,7 @@ export function DeviceDetail() {
             <img src={img} alt="" width={44} />
             <div>
               <div>{device.name}</div>
-              <div className="mono muted small">{device.ip}</div>
+              <div className="mono muted small">{show(device.ip)}</div>
             </div>
           </div>
         </div>
@@ -154,7 +159,9 @@ export function DeviceDetail() {
         <span>
           <span className="mono foot-key">Device view</span> The selected device keeps its identity and status. Return to the network to explore another.
         </span>
-        <span className="mono faint">{device.mock ? 'Mock data' : 'Live from Wazuh'}</span>
+        <span className="mono faint">
+          {device.mock ? 'Mock data' : device.source === 'Headwind MDM' ? 'Live from Headwind MDM' : 'Live from Wazuh'}
+        </span>
       </footer>
     </main>
   )

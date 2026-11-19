@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     wazuh_verify_ssl: bool = False  # the lab manager uses a self-signed certificate
     wazuh_alerts_path: str = ""
 
+    # Headwind MDM server (read-only). Plain HTTP in the lab.
+    headwind_url: str = ""
+    headwind_user: str = ""
+    headwind_password: SecretStr = SecretStr("")
+    headwind_poll_seconds: int = 300
+    headwind_offline_minutes: int = 15
+
     # SQLite file holding ingested alerts; defaults to backend/handleit.db
     database_path: str = str(ENV_FILE.parent / "handleit.db")
 

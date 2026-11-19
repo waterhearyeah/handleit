@@ -1,0 +1,290 @@
+[
+  {
+    "number": "android-vm-01",
+    "id": 1,
+    "statusCode": "red",
+    "description": "",
+    "groups": [],
+    "info": {
+      "files": [
+        {
+          "path": "/Download/hmdm-6.40-os.apk",
+          "remove": false,
+          "lastUpdate": 1795019535650
+        }
+      ],
+      "permissions": [
+        1,
+        0,
+        1,
+        0
+      ],
+      "deviceId": "<redacted>",
+      "batteryLevel": 0,
+      "model": "VMware Virtual Platform",
+      "defaultLauncher": true,
+      "applications": [
+        {
+          "version": "9",
+          "pkg": "com.android.systemui"
+        },
+        {
+          "version": "9",
+          "pkg": "com.android.bluetooth"
+        },
+        {
+          "version": "26.43.30 (100800-1006944126)",
+          "pkg": "com.google.android.gms"
+        },
+        {
+          "version": "9",
+          "pkg": "com.google.android.packageinstaller"
+        },
+        {
+          "version": "101.0.4951.61",
+          "pkg": "com.android.chrome"
+        },
+        {
+          "version": "9",
+          "pkg": "com.android.providers.media"
+        },
+        {
+          "version": "1.1.40030",
+          "pkg": "com.android.gallery3d"
+        },
+        {
+          "version": "54.2.12-24 [0] [PR] 1019424474",
+          "pkg": "com.android.vending"
+        },
+        {
+          "version": "9",
+          "pkg": "com.android.calculator2"
+        },
+        {
+          "version": "1.7.31",
+          "pkg": "com.android.contacts"
+        },
+        {
+          "version": "9",
+          "pkg": "com.android.documentsui"
+        },
+        {
+          "version": "9",
+          "pkg": "android"
+        },
+        {
+          "version": "19.0",
+          "pkg": "com.android.dialer"
+        },
+        {
+          "version": "9",
+          "pkg": "com.android.phone"
+        },
+        {
+          "version": "1.02",
+          "pkg": "com.hmdm.pager"
+        },
+        {
+          "version": "9",
+          "pkg": "com.android.printspooler"
+        },
+        {
+          "version": "9",
+          "pkg": "com.android.settings.intelligence"
+        },
+        {
+          "version": "650400.176854709.176854709",
+          "pkg": "com.google.android.gms.setup"
+        },
+        {
+          "version": "6.40",
+          "pkg": "com.hmdm.launcher"
+        }
+      ],
+      "mdmMode": true,
+      "kioskMode": false,
+      "androidVersion": "9",
+      "serial": "<redacted>"
+    },
+    "configurationId": 1,
+    "lastUpdate": 1795021455990,
+    "publicIp": "<redacted>",
+    "launcherVersion": "6.40",
+    "launcherPkg": "com.hmdm.launcher",
+    "mdmMode": true,
+    "kioskMode": false,
+    "androidVersion": "9",
+    "enrollTime": 1795021455990,
+    "serial": "<redacted>"
+  },
+  {
+    "number": "realphone",
+    "id": 2,
+    "statusCode": "green",
+    "description": "samsung galaxy",
+    "groups": [],
+    "info": {
+      "files": [
+        {
+          "path": "/Download/hmdm-6.40-os.apk",
+          "remove": false,
+          "lastUpdate": 1795019535650
+        }
+      ],
+      "permissions": [
+        1,
+        0,
+        1,
+        0
+      ],
+      "deviceId": "<redacted>",
+      "batteryLevel": 100,
+      "model": "SM-A505F",
+      "defaultLauncher": false,
+      "applications": [
+        {
+          "version": "11",
+          "pkg": "com.android.systemui"
+        },
+        {
+          "version": "11",
+          "pkg": "com.android.bluetooth"
+        },
+        {
+          "version": "24.15.18 (150400-627556096)",
+          "pkg": "com.google.android.gms"
+        },
+        {
+          "version": "2.24.157.0.all.alldpi",
+          "pkg": "com.google.android.apps.docs"
+        },
+        {
+          "version": "11-7276604",
+          "pkg": "com.google.android.packageinstaller"
+        },
+        {
+          "version": "6.80.0.626848411",
+          "pkg": "com.google.android.apps.photos"
+        },
+        {
+          "version": "158.0.8127.42",
+          "pkg": "com.android.chrome"
+        },
+        {
+          "version": "7.3.23.1",
+          "pkg": "com.samsung.android.video"
+        },
+        {
+          "version": "11",
+          "pkg": "com.android.providers.media"
+        },
+        {
+          "version": "14.1.04.2",
+          "pkg": "com.sec.android.gallery3d"
+        },
+        {
+          "version": "40.7.29-29 [0] [PR] 628532116",
+          "pkg": "com.android.vending"
+        },
+        {
+          "version": "12.2.13.0",
+          "pkg": "com.samsung.android.calendar"
+        },
+        {
+          "version": "12.1.25.3",
+          "pkg": "com.sec.android.app.popupcalculator"
+        },
+        {
+          "version": "11.0.16.34",
+          "pkg": "com.sec.android.app.camera"
+        },
+        {
+          "version": "26.46.00.1016872485",
+          "pkg": "com.google.android.apps.maps"
+        },
+        {
+          "version": "12.2.09.531",
+          "pkg": "com.sec.android.app.myfiles"
+        },
+        {
+          "version": "4.9.00.8",
+          "pkg": "com.sec.android.inputmethod"
+        },
+        {
+          "version": "6.1.90.16",
+          "pkg": "com.samsung.android.email.provider"
+        },
+        {
+          "version": "11",
+          "pkg": "android"
+        },
+        {
+          "version": "1.0",
+          "pkg": "com.sec.phone"
+        },
+        {
+          "version": "11",
+          "pkg": "com.android.phone"
+        },
+        {
+          "version": "1.02",
+          "pkg": "com.hmdm.pager"
+        },
+        {
+          "version": "1.04",
+          "pkg": "com.hmdm.emuilauncherrestarter"
+        },
+        {
+          "version": "12.5.03.2",
+          "pkg": "com.samsung.accessibility"
+        },
+        {
+          "version": "11",
+          "pkg": "com.android.printspooler"
+        },
+        {
+          "version": "t_frc_doc_330443060",
+          "pkg": "com.google.android.documentsui"
+        },
+        {
+          "version": "12.7.20.2",
+          "pkg": "com.samsung.android.dialer"
+        },
+        {
+          "version": "12.7.20.2",
+          "pkg": "com.samsung.android.app.contacts"
+        },
+        {
+          "version": "12.1.07.77",
+          "pkg": "com.sec.android.app.launcher"
+        },
+        {
+          "version": "11",
+          "pkg": "com.android.settings.intelligence"
+        },
+        {
+          "version": "12.1.02.268",
+          "pkg": "com.samsung.android.app.telephonyui"
+        },
+        {
+          "version": "6.40",
+          "pkg": "com.hmdm.launcher"
+        }
+      ],
+      "mdmMode": false,
+      "kioskMode": false,
+      "androidVersion": "11",
+      "serial": "<redacted>"
+    },
+    "configurationId": 1,
+    "lastUpdate": 1795123844018,
+    "publicIp": "<redacted>",
+    "launcherVersion": "6.40",
+    "launcherPkg": "com.hmdm.launcher",
+    "mdmMode": false,
+    "kioskMode": false,
+    "androidVersion": "11",
+    "enrollTime": 1795122942771,
+    "serial": "<redacted>"
+  }
+]

@@ -1,6 +1,7 @@
 // Devices come from the FastAPI backend: GET /api/devices (see useDevices.ts).
-// Windows devices are live from Wazuh; Android devices are still mock data,
-// served by the backend and flagged with `mock: true`.
+// Windows devices are live from Wazuh, Android devices from Headwind MDM.
+// Placeholder devices are flagged with `mock: true`.
+// The shapes match backend/api-contract.md. A field no source provides is null.
 
 export type DeviceKind = 'laptop' | 'phone'
 export type DeviceStatus = 'online' | 'offline'
@@ -18,18 +19,18 @@ export interface Device {
   id: string
   name: string
   kind: DeviceKind
-  os: string
-  ip: string
-  mac: string
+  os: string | null
+  ip: string | null
+  mac: string | null
   status: DeviceStatus
   source: MonitorSource
   agentId?: string
   lastSeen: string
   /** Position on the map, in % of the map area. */
   position: { x: number; y: number }
-  /** Alerts from the last 24 hours, newest first. */
+  /** Wazuh alerts from the last 24 hours, newest first; empty for Headwind devices. */
   alerts: SecurityAlert[]
-  /** Number of alerts in the last 24 hours, per severity. */
+  /** Last 24 hours, per severity: Wazuh alerts, or posture events for Headwind devices. */
   alertCounts: { low: number; medium: number; high: number }
   /** True while the device is placeholder data rather than a live source. */
   mock: boolean
@@ -38,8 +39,46 @@ export interface Device {
 export const HOME = {
   name: 'Home',
   ip: '192.168.1.1',
-  subnet: '192.168.1.0/24',
+  subnet: '192.168.100.64/24',
   network: 'HOME',
+}
+
+export type Severity = 'low' | 'medium' | 'high'
+
+export interface PostureEvent {
+  id: number
+  time: string // HH:mm, local
+  timestamp: string
+  eventType: string
+  ruleId: string
+  level: number // fixed per event type in the backend — never from the AI
+  severity: Severity
+  /** Fixed template, but may contain a device-supplied package name: untrusted text. */
+  summary: string
+}
+
+export interface DevicePosture {
+  current: {
+    androidVersion: string | null
+    patchLevel: string | null
+    appCount: number | null
+    lastSync: string | null // ISO 8601
+    polledAt: string // ISO 8601
+  }
+  events: PostureEvent[]
+}
+
+/** Show a missing value as a dash rather than inventing one. */
+export function show(value: string | number | null | undefined): string {
+  return value === null || value === undefined || value === '' ? '—' : String(value)
+}
+
+/** The highest severity with at least one event, or 'none'. */
+export function topSeverity(counts: Device['alertCounts']): 'none' | Severity {
+  if (counts.high) return 'high'
+  if (counts.medium) return 'medium'
+  if (counts.low) return 'low'
+  return 'none'
 }
 
 export function maxLevel(d: Device): number {

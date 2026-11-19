@@ -2,21 +2,28 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
+from app import devices as devices_module
 from app.db import connect
 from app.devices import (
+    DevicesUnavailable,
     alert_counts,
+    device_posture,
+    headwind_device,
     last_seen,
-    mock_android_devices,
+    list_devices,
+    posture_counts,
     recent_alerts,
     windows_device,
 )
+from app.headwind_client import HeadwindError
+from app.headwind_poller import poll_once
 from app.ingester import ingest_once
-from app.wazuh_client import Agent, WazuhClient
+from app.wazuh_client import Agent, WazuhClient, WazuhError
 
 NOW = datetime(2026, 11, 17, 12, 0, 0, tzinfo=timezone.utc)
 AGENT = Agent("001", "monitor1", "192.168.1.12", "active", "Microsoft Windows 11 Home",
@@ -83,13 +90,13 @@ def test_windows_device_matches_the_frontend_type(conn):
     assert device["mock"] is False
 
 
-def test_disconnected_agent_is_offline_and_missing_mac_is_unknown():
+def test_disconnected_agent_is_offline_and_missing_mac_is_null():
     agent = Agent("002", "pc2", "192.168.1.18", "disconnected", "Windows", "", "")
 
     device = windows_device(agent, 1, "", [], NOW)
 
     assert device["status"] == "offline"
-    assert device["mac"] == "Unknown"
+    assert device["mac"] is None
     assert device["lastSeen"] == "Never"
     assert device["position"] == {"x": 78, "y": 25}
 
@@ -108,15 +115,106 @@ def test_last_seen(keep_alive, expected):
     assert last_seen(keep_alive, NOW) == expected
 
 
-def test_android_devices_are_flagged_as_mock():
-    devices = mock_android_devices()
+def headwind_raw(number="realphone", description="samsung galaxy", minutes_ago=1, android="11"):
+    """One device as HeadwindClient.search_devices() returns it."""
+    last = NOW - timedelta(minutes=minutes_ago)
+    return {"number": number, "description": description, "androidVersion": android,
+            "lastUpdate": int(last.timestamp() * 1000),
+            "info": {"applications": [{"pkg": "com.android.chrome", "version": "158"}]}}
 
-    assert len(devices) == 2
-    for device in devices:
-        assert DEVICE_KEYS <= set(device)
-        assert device["mock"] is True
-        assert device["kind"] == "phone"
-    assert devices[0]["alertCounts"] == {"low": 1, "medium": 2, "high": 0}
+
+def test_headwind_device_matches_the_frontend_type_with_nulls_for_gaps():
+    counts = {"low": 1, "medium": 0, "high": 0}
+
+    device = headwind_device(headwind_raw(), 0, counts, NOW)
+
+    assert set(device) == DEVICE_KEYS
+    assert device["id"] == "hw-realphone"
+    assert device["name"] == "samsung galaxy"
+    assert device["kind"] == "phone"
+    assert device["os"] == "Android 11"
+    assert device["ip"] is None and device["mac"] is None  # Headwind does not send them
+    assert device["status"] == "online"
+    assert device["source"] == "Headwind MDM"
+    assert device["lastSeen"] == "Now"
+    assert device["position"] == {"x": 22, "y": 76}
+    assert device["alerts"] == []
+    assert device["alertCounts"] == counts
+    assert device["mock"] is False
+
+
+def test_headwind_device_offline_and_unnamed():
+    device = headwind_device(headwind_raw(description="", minutes_ago=60 * 30), 1, {}, NOW)
+
+    assert device["status"] == "offline"
+    assert device["name"] == "realphone"  # falls back to the device number
+    assert device["lastSeen"] == "1 d ago"
+
+
+class FakeHeadwind:
+    def __init__(self, devices):
+        self.devices = devices
+
+    def search_devices(self):
+        if isinstance(self.devices, Exception):
+            raise self.devices
+        return self.devices
+
+
+@pytest.fixture
+def posture_db(tmp_path, monkeypatch):
+    """A database where realphone has a baseline and then gained one app."""
+    db = tmp_path / "posture.db"
+    monkeypatch.setattr(devices_module.settings, "database_path", str(db))
+    conn = connect(db)
+    poll_once(conn, FakeHeadwind([headwind_raw()]), NOW, 15)
+    changed = headwind_raw()
+    changed["info"]["applications"].append({"pkg": "com.new.app", "version": "1"})
+    poll_once(conn, FakeHeadwind([changed]), NOW, 15)
+    return conn
+
+
+def test_posture_counts_cover_24_hours(posture_db):
+    assert posture_counts(posture_db, "realphone", NOW) == {"low": 1, "medium": 0, "high": 0}
+    later = NOW + timedelta(hours=25)
+    assert posture_counts(posture_db, "realphone", later) == {"low": 0, "medium": 0, "high": 0}
+
+
+def test_device_posture_returns_current_state_and_events(posture_db):
+    result = device_posture("hw-realphone")
+
+    assert result["current"]["androidVersion"] == "11"
+    assert result["current"]["patchLevel"] is None
+    assert result["current"]["appCount"] == 2
+    assert result["current"]["lastSync"].startswith("2026-11-17T11:59")
+    [event] = result["events"]
+    assert event["eventType"] == "app_installed"
+    assert event["summary"] == "New app installed: com.new.app"
+    assert event["severity"] == "low" and event["ruleId"] == "100101"
+
+
+@pytest.mark.parametrize("device_id", ["hw-unknown", "agent-001"])
+def test_device_posture_is_none_for_other_devices(posture_db, device_id):
+    assert device_posture(device_id) is None
+
+
+def test_list_shows_phones_when_wazuh_is_down(posture_db, monkeypatch):
+    monkeypatch.setattr(devices_module, "windows_devices",
+                        lambda conn, now: (_ for _ in ()).throw(WazuhError("down")))
+    monkeypatch.setattr(devices_module, "_headwind", FakeHeadwind([headwind_raw()]))
+
+    ids = [d["id"] for d in list_devices()]
+
+    assert ids == ["hw-realphone"]
+
+
+def test_list_fails_only_when_both_sources_are_down(posture_db, monkeypatch):
+    monkeypatch.setattr(devices_module, "windows_devices",
+                        lambda conn, now: (_ for _ in ()).throw(WazuhError("wazuh down")))
+    monkeypatch.setattr(devices_module, "_headwind", FakeHeadwind(HeadwindError("headwind down")))
+
+    with pytest.raises(DevicesUnavailable, match="Wazuh: wazuh down / Headwind: headwind down"):
+        list_devices()
 
 
 def test_get_mac_picks_the_adapter_holding_the_agent_ip():
