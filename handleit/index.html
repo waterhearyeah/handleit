@@ -5,6 +5,12 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Home network · handleit</title>
+    <script>
+      // Apply the saved theme before the first paint, so dark mode does not flash white.
+      try {
+        if (localStorage.getItem('handleit-theme') === 'dark') document.documentElement.dataset.theme = 'dark'
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

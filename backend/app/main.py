@@ -5,10 +5,15 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
+from app import ollama_client
 from app.config import settings
+from app.db import connect
 from app.devices import DevicesUnavailable, device_posture, list_devices
+from app.explain import ExplainError, answer_questions, explain
 from app.headwind_poller import start_in_background
+from app.ollama_client import OllamaError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
@@ -53,6 +58,65 @@ def posture(device_id: str) -> dict:
     if result is None:
         raise HTTPException(status_code=404, detail=f"No posture data for device {device_id}")
     return result
+
+
+class ExplainRequest(BaseModel):
+    deviceId: str
+    itemId: str  # Wazuh alert id, or posture event id
+    refresh: bool = False  # ask Llama again even if an explanation is cached
+
+
+class AnswersRequest(BaseModel):
+    deviceId: str
+    answers: list[str]  # one of yes / no / not_sure per question
+
+
+_llama: ollama_client.OllamaClient | None = None
+
+
+def llama() -> ollama_client.OllamaClient:
+    """The shared Ollama client."""
+    global _llama
+    if _llama is None:
+        _llama = ollama_client.client_from_settings()
+    return _llama
+
+
+def device_for(device_id: str) -> dict:
+    """The device's kind and OS for the prompt; falls back to the id alone if sources are down."""
+    try:
+        found = next((d for d in list_devices() if d["id"] == device_id), None)
+    except DevicesUnavailable:
+        found = None
+    return found or {"id": device_id, "kind": "laptop" if device_id.startswith("agent-") else "phone",
+                     "os": None}
+
+
+def run_explain(work) -> dict:
+    """Run an explanation call, turning its errors into HTTP answers."""
+    conn = connect(settings.database_path)
+    try:
+        return work(conn)
+    except ExplainError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except OllamaError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@app.post("/api/explanations")
+def create_explanation(req: ExplainRequest) -> dict:
+    """Explain an alert or posture event in plain language (cached; Llama only when needed)."""
+    device = device_for(req.deviceId)
+    return run_explain(lambda conn: explain(conn, llama(), device, req.itemId, req.refresh))
+
+
+@app.post("/api/explanations/{explanation_id}/answers")
+def answer_explanation(explanation_id: int, req: AnswersRequest) -> dict:
+    """Store the user's answers to the explanation's questions and return Llama's conclusion."""
+    device = device_for(req.deviceId)
+    return run_explain(lambda conn: answer_questions(conn, llama(), device, explanation_id, req.answers))
 
 
 if __name__ == "__main__":

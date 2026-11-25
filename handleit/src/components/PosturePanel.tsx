@@ -1,5 +1,7 @@
+import { Fragment, useState } from 'react'
 import { show, type Device } from '../data/devices'
 import { usePosture } from '../data/useDevices'
+import { ExplainPanel } from './ExplainPanel'
 
 /** Show an ISO time as local date and time, or a dash. */
 function when(iso: string | null): string {
@@ -9,6 +11,7 @@ function when(iso: string | null): string {
 /** Current posture and recent posture events of a Headwind (Android) device. */
 export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: Device['alertCounts'] }) {
   const { data, loading, error } = usePosture(deviceId)
+  const [explaining, setExplaining] = useState<number | null>(null) // event id with its panel open
 
   return (
     <section className="alerts">
@@ -43,11 +46,13 @@ export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: D
                   <th>Severity</th>
                   <th>Rule</th>
                   <th>What changed</th>
+                  <th aria-label="Explain" />
                 </tr>
               </thead>
               <tbody>
                 {data.events.map((e) => (
-                  <tr key={e.id}>
+                  <Fragment key={e.id}>
+                  <tr>
                     <td className="mono">{e.time}</td>
                     <td>
                       <span className={`sev sev-${e.severity}`}>{e.severity}</span>{' '}
@@ -56,7 +61,19 @@ export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: D
                     <td className="mono">{e.ruleId}</td>
                     {/* Plain text only: package names come from the device. */}
                     <td>{e.summary}</td>
+                    <td className="explain-cell">
+                      <button type="button" className="btn small" aria-expanded={explaining === e.id}
+                        onClick={() => setExplaining(explaining === e.id ? null : e.id)}>
+                        {explaining === e.id ? 'Hide' : 'Explain'}
+                      </button>
+                    </td>
                   </tr>
+                  {explaining === e.id && (
+                    <tr className="explain-row">
+                      <td colSpan={5}><ExplainPanel deviceId={deviceId} itemId={String(e.id)} /></td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

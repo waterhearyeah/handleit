@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     headwind_poll_seconds: int = 300
     headwind_offline_minutes: int = 15
 
+    # Local Llama through Ollama, used only to explain alerts in plain language.
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "llama3.2:3b"
+    ollama_timeout_seconds: int = 180  # a 3B model on this laptop's CPU can take a minute or more
+
     # SQLite file holding ingested alerts; defaults to backend/handleit.db
     database_path: str = str(ENV_FILE.parent / "handleit.db")
 

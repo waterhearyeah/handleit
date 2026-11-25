@@ -38,8 +38,8 @@ export interface Device {
 
 export const HOME = {
   name: 'Home',
-  ip: '192.168.1.1',
-  subnet: '192.168.100.64/24',
+  ip: '100.70.252.96', // this laptop's Tailscale address, where Wazuh and Headwind run
+  subnet: '100.70.0.0/16',
   network: 'HOME',
 }
 

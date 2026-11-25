@@ -68,10 +68,16 @@ CREATE TABLE IF NOT EXISTS incidents (
     status      TEXT NOT NULL DEFAULT 'open'
 );
 
+-- One cached Llama explanation per alert pattern (device + Wazuh rule) or posture event.
+-- Everything Llama wrote is stored as JSON and shown as plain text, never acted on.
 CREATE TABLE IF NOT EXISTS explanations (
-    id          INTEGER PRIMARY KEY,
-    alert_id    INTEGER REFERENCES alerts (id),
-    incident_id INTEGER REFERENCES incidents (id),
-    created_at  TEXT NOT NULL,
-    text        TEXT NOT NULL
+    id               INTEGER PRIMARY KEY,
+    cache_key        TEXT NOT NULL UNIQUE,  -- wazuh:<agent>:<rule> or headwind:<number>:<event id>
+    device_id        TEXT NOT NULL,         -- frontend device id, e.g. agent-002, hw-realphone
+    item_id          TEXT NOT NULL,         -- the alert or posture event that was clicked
+    model            TEXT NOT NULL,
+    created_at       TEXT NOT NULL,         -- UTC ISO 8601
+    explanation_json TEXT NOT NULL,         -- summary, reasons, harm, questions, next steps
+    answers_json     TEXT,                  -- the user's yes / no / not sure answers
+    conclusion_json  TEXT                   -- Llama's follow-up after the answers
 );

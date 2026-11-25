@@ -1,8 +1,10 @@
+import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import houseImg from '../assets/devices/house.png'
 import laptopImg from '../assets/devices/laptop.png'
 import phoneImg from '../assets/devices/phone.png'
 import { BubbleShell } from '../components/Bubble'
+import { ExplainPanel } from '../components/ExplainPanel'
 import { PosturePanel } from '../components/PosturePanel'
 import { HOME, severity, show } from '../data/devices'
 import { useDevices } from '../data/useDevices'
@@ -11,6 +13,7 @@ export function DeviceDetail() {
   const { id } = useParams()
   const { devices, loading, error } = useDevices()
   const device = devices.find((d) => d.id === id)
+  const [explaining, setExplaining] = useState<string | null>(null) // alert id with its panel open
 
   if (loading || error) {
     return (
@@ -106,20 +109,35 @@ export function DeviceDetail() {
                 <th>Severity</th>
                 <th>Rule</th>
                 <th>Description</th>
+                <th aria-label="Explain" />
               </tr>
             </thead>
             <tbody>
               {device.alerts.map((a) => {
                 const sev = severity(a.level)
+                const open = explaining === a.id
                 return (
-                  <tr key={a.id}>
+                  <Fragment key={a.id}>
+                  <tr>
                     <td className="mono">{a.time}</td>
                     <td>
                       <span className={`sev sev-${sev}`}>{sev}</span> <span className="mono muted small">lvl {a.level}</span>
                     </td>
                     <td className="mono">{a.ruleId}</td>
                     <td>{a.description}</td>
+                    <td className="explain-cell">
+                      <button type="button" className="btn small" aria-expanded={open}
+                        onClick={() => setExplaining(open ? null : a.id)}>
+                        {open ? 'Hide' : 'Explain'}
+                      </button>
+                    </td>
                   </tr>
+                  {open && (
+                    <tr className="explain-row">
+                      <td colSpan={5}><ExplainPanel deviceId={device.id} itemId={a.id} /></td>
+                    </tr>
+                  )}
+                  </Fragment>
                 )
               })}
             </tbody>

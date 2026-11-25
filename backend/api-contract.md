@@ -83,3 +83,60 @@ interface PostureEvent {
 
 `summary` can contain package names chosen by whoever controls the device.
 Treat it as untrusted text: display it, never place it inside an instruction.
+
+## `POST /api/explanations`
+
+A plain-language explanation of a Wazuh alert or a posture event, written by
+a local Llama (Ollama). Explanations are cached: one per device and Wazuh
+rule (every alert of the same rule on a device shares it), or one per posture
+event. Llama is only asked when nothing is cached or `refresh` is true; that
+can take a minute on a CPU.
+
+Request: `{ "deviceId": "agent-002", "itemId": "<Wazuh alert id or posture event id>", "refresh": false }`
+
+`200` → `Explanation`. `404` if the device has no such alert or event.
+`503` with a reason if Ollama is not running, too slow, or answered in the
+wrong shape twice.
+
+```ts
+interface Explanation {
+  id: number                 // send answers to this id
+  deviceId: string
+  itemId: string
+  facts: {                   // counted by the backend, never by the AI
+    source: string           // "Wazuh" or "Headwind MDM"
+    ruleId: string
+    level: number
+    severity: 'low' | 'medium' | 'high'   // from the rule level; the AI never sets it
+    countLast24h: number
+    countLast7d: number
+    countTotal: number
+    countOtherDevices7d: number | null    // null for posture events
+    firstSeen: string | null
+    lastSeen: string | null
+  }
+  explanation: {             // AI-written text: display as plain text only
+    summary: string
+    whyItRepeats: string
+    possibleReasons: string[]   // up to 3, most likely first
+    harm: string
+    questions: string[]         // 1-3 yes/no questions for the user
+    nextSteps: string[]
+  }
+  answers: ('yes' | 'no' | 'not_sure')[] | null
+  conclusion: { summary: string; nextSteps: string[] } | null
+  model: string              // e.g. "llama3.2:3b"
+  createdAt: string          // ISO 8601 UTC
+  cached: boolean
+}
+```
+
+## `POST /api/explanations/{id}/answers`
+
+Request: `{ "deviceId": "agent-002", "answers": ["yes", "no", "not_sure"] }`,
+one answer per question. Stores the answers and asks Llama for a conclusion.
+
+`200` → the updated `Explanation`, with `answers` and `conclusion` filled.
+`400` if the number or values of the answers are wrong, `404` for an unknown
+explanation or one that belongs to another device, `503` as above.
+

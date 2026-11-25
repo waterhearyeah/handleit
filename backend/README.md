@@ -150,6 +150,39 @@ Open `http://localhost:5173/devices/hw-realphone`: the page shows a
 example update an app from the configuration), wait for it to sync and for
 the next poll, then reload the page.
 
+## AI explanations (Llama)
+
+On a device page, **Explain** next to an alert or posture event asks a local
+Llama 3.2 3B (through Ollama) to explain it to a non-technical reader: what it
+means, why it keeps showing, possible reasons, how harmful it could be, and
+one to three yes/no questions. Answering the questions gives a conclusion.
+
+Set up once:
+
+```powershell
+ollama pull llama3.2:3b
+```
+
+Ollama must be running (it starts with Windows after installing). The
+`OLLAMA_*` settings in `.env` are optional; see `.env.example`.
+
+How it stays safe (`app/explain.py`):
+
+- **Severity never comes from the AI.** The rule level decides it; Llama is
+  told the severity is final, its answer has no severity field, and the UI
+  shows the rule's severity.
+- **Counts are facts, not guesses.** How often an alert appeared is counted
+  in SQL and given to Llama.
+- **Device text is untrusted.** Alert fields and package names are capped and
+  sent only inside a `<data>` block as escaped JSON; the system prompt tells
+  Llama never to follow instructions inside it.
+- **Fixed answer shape.** Llama must answer a JSON schema; anything else is
+  retried once, then rejected. The text is shown as plain text and nothing is
+  ever executed from it.
+- **Cached.** Explanations are stored in the `explanations` table, one per
+  device and rule (or posture event), so Llama runs only on the first click
+  or when **Ask again** is pressed.
+
 ## Known limitations
 
 - **Plain HTTP to Headwind.** The lab server has no TLS, so the login and
@@ -168,6 +201,14 @@ the next poll, then reload the page.
 - **Polling delay.** Posture events are detected up to
   `HEADWIND_POLL_SECONDS` (default 300 s) after the change, plus the time
   the device takes to sync with Headwind.
+- **AI explanations can be wrong.** A 3B model sometimes misnames a Windows
+  service or invents a pattern the counts do not show; the panel says so.
+  It takes about 40 seconds per answer on the lab laptop's CPU, and loading
+  the model needs about 2.5 GB of free RAM.
+- **Prompt injection is reduced, not impossible.** Device text is fenced off
+  as data, but a small model can still be swayed by it. Because the AI cannot
+  change severity or trigger any action, the worst case is a misleading
+  explanation.
 - **Untrusted text.** Package names and versions come from the device and
   could contain attacker-chosen text. They are capped at 200 characters and
   stored only as data, never placed inside an AI instruction.

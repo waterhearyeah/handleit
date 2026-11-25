@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import houseImg from '../assets/devices/house.png'
 import { DeviceNode } from '../components/DeviceNode'
+import { ThemeSwitch } from '../components/ThemeSwitch'
 import { HOME } from '../data/devices'
 import { useDevices } from '../data/useDevices'
 
@@ -56,6 +57,7 @@ export function NetworkMap() {
           <p className="lede">A local view of the devices connected to your home network.</p>
         </div>
         <div className="title-meta">
+          <ThemeSwitch />
           <span className="mono">
             {String(devices.length).padStart(2, '0')} devices &nbsp;/&nbsp; {String(online).padStart(2, '0')} online
           </span>
