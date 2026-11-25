@@ -32,7 +32,8 @@ interface Device {
   position: { x: number; y: number }   // % of the map area; assigned by the backend
   alerts: SecurityAlert[]    // Wazuh alerts, last 24 h, newest first; [] for Headwind devices
   alertCounts: { low: number; medium: number; high: number }
-                             // last 24 h: Wazuh alerts, or posture events for Headwind devices
+                             // last 24 h, open items only: Wazuh alerts, or posture events
+  hiddenCount: number        // last 24 h items the user hid after review (not in alerts/alertCounts)
   mock: boolean              // true for placeholder data; every device is real for now
 }
 
@@ -42,6 +43,7 @@ interface SecurityAlert {
   level: number              // Wazuh rule level 0-15
   ruleId: string
   description: string
+  review: 'watching' | 'flagged' | 'back' | null   // see Reviews; flagged ones come first
 }
 ```
 
@@ -78,8 +80,11 @@ interface PostureEvent {
   level: number               // fixed per event type
   severity: 'low' | 'medium' | 'high'   // from level: <=6 low, 7-11 medium, >=12 high
   summary: string             // fixed template; may contain a device-supplied package name
+  review: 'watching' | 'flagged' | null   // hidden events are left out; flagged ones come first
 }
 ```
+
+`DevicePosture` also has `hiddenCount: number`, the events the user hid.
 
 `summary` can contain package names chosen by whoever controls the device.
 Treat it as untrusted text: display it, never place it inside an instruction.
@@ -128,6 +133,7 @@ interface Explanation {
   model: string              // e.g. "llama3.2:3b"
   createdAt: string          // ISO 8601 UTC
   cached: boolean
+  review: Review | null      // the user's decision for this pattern, if made
 }
 ```
 
@@ -140,3 +146,66 @@ one answer per question. Stores the answers and asks Llama for a conclusion.
 `400` if the number or values of the answers are wrong, `404` for an unknown
 explanation or one that belongs to another device, `503` as above.
 
+## Reviews
+
+After Llama's conclusion the user picks an outcome for the pattern the
+explanation covers (one Wazuh rule on one device, or one posture event).
+Only the current decision is kept per pattern. Severity is never changed.
+
+| Outcome | Effect |
+|---|---|
+| `hidden` | Left out of device lists and counts. A hidden Wazuh rule comes back (`status: "came_back"`) when its new alerts in the last 24 h exceed 3x its daily average over the 7 days before hiding, or any new alert is level 12+. Then only the new alerts show, tagged `back`. A hidden posture event stays hidden. |
+| `watching` | Stays, tagged `watching`. |
+| `flagged` | Stays, tagged `flagged` and listed first. Llama also writes `worriedSteps`. |
+
+### `POST /api/reviews`
+
+Request: `{ "deviceId": "agent-002", "explanationId": 12, "outcome": "hidden" }`
+
+`200` → `Review`, plus `stepsError: string | null` (set when Llama could not
+write the steps for a flag; the flag is still saved). `400` for an unknown
+outcome or an explanation without a conclusion yet, `404` for an unknown
+explanation or another device's.
+
+### `POST /api/reviews/{id}/steps`
+
+Request: `{ "deviceId": "agent-002" }`. Asks Llama again for a flagged
+review's steps. `200` → `Review` with `stepsError: null`; `400` if the review
+is not flagged; `503` if Ollama fails.
+
+### `DELETE /api/reviews/{id}`
+
+"Bring back": forgets the decision, so the items are open again. The
+explanation and answers are kept. `204`, or `404` for an unknown review.
+
+### `GET /api/reviews?device_id=&outcome=&severity=`
+
+All three filters are optional. `outcome` filters on the current status:
+`hidden`, `watching`, `flagged` or `came_back`. `severity`: `low`, `medium`,
+`high`. `200` → `Review[]`, flagged first, then most recently reviewed.
+`400` for an unknown filter value.
+
+```ts
+interface Review {
+  id: number
+  deviceId: string
+  deviceName: string
+  source: 'Wazuh' | 'Headwind MDM'
+  ruleId: string
+  description: string        // Wazuh rule description, or the posture event summary
+  level: number
+  severity: 'low' | 'medium' | 'high'   // from the rule level, never from the AI
+  outcome: 'hidden' | 'watching' | 'flagged'
+  status: 'hidden' | 'watching' | 'flagged' | 'came_back'
+  reviewedAt: string         // ISO 8601 UTC
+  newSince: number | null    // Wazuh: new alerts of the rule since the review
+  newLast24h: number | null  // Wazuh: of those, how many in the last 24 h
+  comesBackAbove: number | null   // Wazuh hidden: the 24 h count that brings it back
+  explanationId: number
+  itemId: string
+  questions: string[]
+  answers: ('yes' | 'no' | 'not_sure')[] | null
+  conclusion: { summary: string; nextSteps: string[] } | null
+  worriedSteps: { steps: string[]; getHelp: string } | null   // flagged only; AI-written text
+}
+```

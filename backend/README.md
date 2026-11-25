@@ -183,6 +183,25 @@ How it stays safe (`app/explain.py`):
   device and rule (or posture event), so Llama runs only on the first click
   or when **Ask again** is pressed.
 
+## Reviewing alerts
+
+After Llama's conclusion, the Explain panel offers three outcomes
+(`app/reviews.py`):
+
+- **Looks fine, hide it**: the alert leaves the device page and the map
+  counts, and appears on the Reviewed page. For a Wazuh rule, new alerts of
+  the same rule stay hidden too, **until they spike**: more new alerts in 24 h
+  than 3x the rule's daily average before hiding, or any new level 12+ alert.
+  A rule that was rare comes back on its next alert. A hidden posture event
+  covers that one event only.
+- **Keep watching**: stays, with a Watching tag.
+- **I'm worried**: stays, with a Flagged tag at the top, and Llama writes
+  concrete steps to check or contain the problem.
+
+Only the current decision is kept per alert pattern; **Bring back** on the
+Reviewed page forgets it. The spike rule counts alerts the ingester has
+stored, so it only works while `python -m app.ingester` runs.
+
 ## Known limitations
 
 - **Plain HTTP to Headwind.** The lab server has no TLS, so the login and

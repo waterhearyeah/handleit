@@ -81,3 +81,18 @@ CREATE TABLE IF NOT EXISTS explanations (
     answers_json     TEXT,                  -- the user's yes / no / not sure answers
     conclusion_json  TEXT                   -- Llama's follow-up after the answers
 );
+
+-- What the household decided about an explained pattern: one current decision each.
+-- A pattern is the same as an explanation's: one Wazuh rule on one device, or one posture event.
+CREATE TABLE IF NOT EXISTS reviews (
+    id                 INTEGER PRIMARY KEY,
+    pattern_key        TEXT NOT NULL UNIQUE,   -- same as explanations.cache_key
+    device_id          TEXT NOT NULL,          -- frontend device id
+    device_name        TEXT NOT NULL,
+    explanation_id     INTEGER NOT NULL REFERENCES explanations (id),
+    outcome            TEXT NOT NULL CHECK (outcome IN ('hidden', 'watching', 'flagged')),
+    reviewed_at        TEXT NOT NULL,          -- UTC ISO 8601
+    covered_until      TEXT,                   -- newest Wazuh alert of the rule when reviewed
+    daily_average      REAL,                   -- Wazuh alerts per day in the 7 days before reviewing
+    worried_steps_json TEXT                    -- Llama's steps for a flagged pattern
+);

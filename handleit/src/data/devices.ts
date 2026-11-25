@@ -7,12 +7,16 @@ export type DeviceKind = 'laptop' | 'phone'
 export type DeviceStatus = 'online' | 'offline'
 export type MonitorSource = 'Wazuh agent' | 'Headwind MDM' | 'DNS filter only'
 
+/** How a reviewed item shows on a device page (see backend/app/reviews.py). */
+export type ReviewTag = 'watching' | 'flagged' | 'back' | null
+
 export interface SecurityAlert {
   id: string
   time: string // HH:mm, local
   level: number // Wazuh rule level 0–15 — severity comes from here, never from the AI
   ruleId: string
   description: string
+  review: ReviewTag
 }
 
 export interface Device {
@@ -28,12 +32,14 @@ export interface Device {
   lastSeen: string
   /** Position on the map, in % of the map area. */
   position: { x: number; y: number }
-  /** Wazuh alerts from the last 24 hours, newest first; empty for Headwind devices. */
+  /** Open Wazuh alerts from the last 24 hours, flagged first then newest; empty for Headwind devices. */
   alerts: SecurityAlert[]
-  /** Last 24 hours, per severity: Wazuh alerts, or posture events for Headwind devices. */
+  /** Last 24 hours, open items only, per severity: Wazuh alerts, or posture events for Headwind devices. */
   alertCounts: { low: number; medium: number; high: number }
   /** True while the device is placeholder data rather than a live source. */
   mock: boolean
+  /** Items from the last 24 hours the user hid after review; not in `alerts` or `alertCounts`. */
+  hiddenCount: number
 }
 
 export const HOME = {
@@ -55,6 +61,7 @@ export interface PostureEvent {
   severity: Severity
   /** Fixed template, but may contain a device-supplied package name: untrusted text. */
   summary: string
+  review: ReviewTag
 }
 
 export interface DevicePosture {
@@ -66,6 +73,7 @@ export interface DevicePosture {
     polledAt: string // ISO 8601
   }
   events: PostureEvent[]
+  hiddenCount: number
 }
 
 /** Show a missing value as a dash rather than inventing one. */

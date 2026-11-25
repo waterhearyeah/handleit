@@ -1,16 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { Device, DevicePosture } from './devices'
+import type { Review } from './explain'
 
 interface ApiState<T> {
   data: T | null
   loading: boolean
   /** Message to show when the backend or its source could not be reached. */
   error: string | null
+  /** Fetch again. The current data stays on screen until the new answer arrives. */
+  reload: () => void
 }
 
-/** Loads one backend URL when the component opens (and again if the URL changes). */
+/** Loads one backend URL when the component opens, again if the URL changes, and on reload(). */
 function useApi<T>(url: string): ApiState<T> {
-  const [state, setState] = useState<ApiState<T> & { url: string }>({
+  const [version, setVersion] = useState(0)
+  const [state, setState] = useState<{ url: string; data: T | null; loading: boolean; error: string | null }>({
     url, data: null, loading: true, error: null,
   })
 
@@ -28,22 +32,35 @@ function useApi<T>(url: string): ApiState<T> {
       .then((data) => setState({ url, data, loading: false, error: null }))
       .catch((err: Error) => {
         if (err.name === 'AbortError') return
-        setState({ url, data: null, loading: false, error: err.message })
+        // Keep what was already shown for this URL; just report the error.
+        setState((prev) => ({ url, data: prev.url === url ? prev.data : null, loading: false, error: err.message }))
       })
     return () => controller.abort()
-  }, [url])
+  }, [url, version])
 
+  const reload = useCallback(() => setVersion((v) => v + 1), [])
   // A new URL shows as loading until its own answer arrives.
-  return state.url === url ? state : { data: null, loading: true, error: null }
+  const current = state.url === url ? state : { data: null, loading: true, error: null }
+  return { data: current.data, loading: current.loading, error: current.error, reload }
 }
 
 /** The device list from GET /api/devices. */
-export function useDevices(): { devices: Device[]; loading: boolean; error: string | null } {
-  const { data, loading, error } = useApi<Device[]>('/api/devices')
-  return { devices: data ?? [], loading, error }
+export function useDevices(): { devices: Device[]; loading: boolean; error: string | null; reload: () => void } {
+  const { data, loading, error, reload } = useApi<Device[]>('/api/devices')
+  return { devices: data ?? [], loading, error, reload }
 }
 
 /** A Headwind phone's posture from GET /api/devices/{id}/posture. */
 export function usePosture(deviceId: string): ApiState<DevicePosture> {
   return useApi<DevicePosture>(`/api/devices/${encodeURIComponent(deviceId)}/posture`)
+}
+
+/** Reviewed alerts from GET /api/reviews; empty filters are left out. */
+export function useReviews(filters: { device: string; outcome: string; severity: string }): ApiState<Review[]> {
+  const params = new URLSearchParams()
+  if (filters.device) params.set('device_id', filters.device)
+  if (filters.outcome) params.set('outcome', filters.outcome)
+  if (filters.severity) params.set('severity', filters.severity)
+  const query = params.toString()
+  return useApi<Review[]>(`/api/reviews${query ? `?${query}` : ''}`)
 }

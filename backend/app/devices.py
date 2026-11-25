@@ -4,6 +4,8 @@ Each device has the shape of the frontend's `Device` type (src/data/devices.ts).
 - Windows devices: identity from the Wazuh Server API, alerts from SQLite.
 - Android devices: identity from Headwind MDM, posture events from SQLite.
 A field no source provides is None (null in JSON); the UI shows "—".
+Alerts and posture events the user hid after review are left out of lists
+and counts (see app/reviews.py); `hiddenCount` says how many.
 """
 
 import json
@@ -16,6 +18,7 @@ from app.config import settings
 from app.db import connect
 from app.headwind_client import HeadwindClient, HeadwindError
 from app.posture import cap
+from app.reviews import device_reviews, review_tag
 from app.severity import severity_from_level
 from app.wazuh_client import Agent, WazuhClient, WazuhError
 
@@ -71,10 +74,11 @@ def windows_devices(conn: sqlite3.Connection, now: datetime) -> list[dict]:
     global _wazuh
     if _wazuh is None:
         _wazuh = wazuh_client.client_from_settings()
-    return [
-        windows_device(agent, slot, _mac_for(_wazuh, agent), recent_alerts(conn, agent.id, now), now)
-        for slot, agent in enumerate(_wazuh.get_agents())
-    ]
+    devices = []
+    for slot, agent in enumerate(_wazuh.get_agents()):
+        alerts, hidden = split_alerts(conn, agent.id, now)
+        devices.append(windows_device(agent, slot, _mac_for(_wazuh, agent), alerts, now, hidden))
+    return devices
 
 
 def _mac_for(client: WazuhClient, agent: Agent) -> str:
@@ -90,8 +94,9 @@ def _mac_for(client: WazuhClient, agent: Agent) -> str:
     return _mac_cache[agent.id]
 
 
-def windows_device(agent: Agent, slot: int, mac: str, alerts: list[dict], now: datetime) -> dict:
-    """Turn one Wazuh agent and its alerts into a frontend `Device`."""
+def windows_device(agent: Agent, slot: int, mac: str, alerts: list[dict], now: datetime,
+                   hidden: int = 0) -> dict:
+    """Turn one Wazuh agent and its open alerts into a frontend `Device`."""
     x, y = WINDOWS_SLOTS[slot % len(WINDOWS_SLOTS)]
     return {
         "id": f"agent-{agent.id}",
@@ -107,12 +112,18 @@ def windows_device(agent: Agent, slot: int, mac: str, alerts: list[dict], now: d
         "position": {"x": x, "y": y},
         "alerts": alerts,
         "alertCounts": alert_counts(alerts),
+        "hiddenCount": hidden,
         "mock": False,
     }
 
 
-def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> list[dict]:
-    """Return an agent's alerts from the last 24 hours, newest first."""
+def split_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> tuple[list[dict], int]:
+    """Return an agent's open alerts from the last 24 hours, and how many are hidden.
+
+    Open alerts come flagged first, then newest first, each with its review
+    tag ("watching", "flagged", "back" or None).
+    """
+    reviews = device_reviews(conn, f"agent-{agent_id}", now)
     # Wazuh writes UTC timestamps in one fixed format, so text comparison orders them.
     cutoff = (now - ALERT_WINDOW).strftime("%Y-%m-%dT%H:%M:%S")
     rows = conn.execute(
@@ -120,16 +131,27 @@ def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> lis
         "FROM alerts WHERE agent_id = ? AND timestamp >= ? ORDER BY timestamp DESC",
         (agent_id, cutoff),
     )
-    return [
-        {
+    alerts, hidden = [], 0
+    for row in rows:
+        tag = review_tag(reviews.get(f"wazuh:{agent_id}:{row['rule_id']}"), row["timestamp"])
+        if tag == "hidden":
+            hidden += 1
+            continue
+        alerts.append({
             "id": row["wazuh_alert_id"],
             "time": local_time(row["timestamp"]),
             "level": row["rule_level"],
             "ruleId": row["rule_id"],
             "description": row["rule_description"],
-        }
-        for row in rows
-    ]
+            "review": tag,
+        })
+    alerts.sort(key=lambda a: a["review"] != "flagged")  # stable: flagged first, newest first
+    return alerts, hidden
+
+
+def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> list[dict]:
+    """Return an agent's open alerts from the last 24 hours (see split_alerts)."""
+    return split_alerts(conn, agent_id, now)[0]
 
 
 # ---- Android (Headwind) ----
@@ -143,11 +165,13 @@ def headwind_devices(conn: sqlite3.Connection, now: datetime) -> list[dict]:
     for slot, device in enumerate(_headwind.search_devices()):
         number = device.get("number")
         if isinstance(number, str) and number:
-            phones.append(headwind_device(device, slot, posture_counts(conn, number, now), now))
+            events, hidden = split_posture(conn, number, now, since=now - ALERT_WINDOW)
+            phones.append(headwind_device(device, slot, posture_severity_counts(events), now, hidden))
     return phones
 
 
-def headwind_device(device: dict, slot: int, counts: dict[str, int], now: datetime) -> dict:
+def headwind_device(device: dict, slot: int, counts: dict[str, int], now: datetime,
+                    hidden: int = 0) -> dict:
     """Turn one Headwind device into a frontend `Device`.
 
     Headwind sends no LAN IP or MAC, so both are None. Its posture changes are
@@ -173,24 +197,55 @@ def headwind_device(device: dict, slot: int, counts: dict[str, int], now: dateti
         "position": {"x": x, "y": y},
         "alerts": [],
         "alertCounts": counts,
+        "hiddenCount": hidden,
         "mock": False,
     }
 
 
-def posture_counts(conn: sqlite3.Connection, number: str, now: datetime) -> dict[str, int]:
-    """Count a device's posture events in the last 24 hours, per severity."""
-    counts = {"low": 0, "medium": 0, "high": 0}
+def split_posture(conn: sqlite3.Connection, number: str, now: datetime,
+                  since: datetime | None = None) -> tuple[list[dict], int]:
+    """Return a phone's open posture events (flagged first, then newest), and how many are hidden."""
+    reviews = device_reviews(conn, HEADWIND_ID_PREFIX + number, now)
     rows = conn.execute(
-        "SELECT severity, COUNT(*) AS n FROM posture_events "
-        "WHERE device_number = ? AND timestamp >= ? GROUP BY severity",
-        (number, (now - ALERT_WINDOW).isoformat()),
+        "SELECT id, event_type, rule_id, level, severity, timestamp, summary FROM posture_events "
+        "WHERE device_number = ? AND timestamp >= ? ORDER BY id DESC",
+        (number, since.isoformat() if since else ""),
     )
-    for row in rows:
-        counts[row["severity"]] = row["n"]
+    events, hidden = [], 0
+    for e in rows:
+        tag = review_tag(reviews.get(f"headwind:{number}:{e['id']}"), e["timestamp"])
+        if tag == "hidden":
+            hidden += 1
+            continue
+        events.append({
+            "id": e["id"],
+            "time": local_time(e["timestamp"]),
+            "timestamp": e["timestamp"],
+            "eventType": e["event_type"],
+            "ruleId": e["rule_id"],
+            "level": e["level"],
+            "severity": e["severity"],
+            "summary": e["summary"],
+            "review": tag,
+        })
+    events.sort(key=lambda e: e["review"] != "flagged")  # stable: flagged first, newest first
+    return events, hidden
+
+
+def posture_severity_counts(events: list[dict]) -> dict[str, int]:
+    """Count posture events per severity."""
+    counts = {"low": 0, "medium": 0, "high": 0}
+    for event in events:
+        counts[event["severity"]] += 1
     return counts
 
 
-def device_posture(device_id: str) -> dict | None:
+def posture_counts(conn: sqlite3.Connection, number: str, now: datetime) -> dict[str, int]:
+    """Count a device's open posture events in the last 24 hours, per severity."""
+    return posture_severity_counts(split_posture(conn, number, now, since=now - ALERT_WINDOW)[0])
+
+
+def device_posture(device_id: str, now: datetime | None = None) -> dict | None:
     """Return a phone's current posture and recent posture events, or None if unknown.
 
     Read from SQLite only (the poller's last snapshot), so it never calls Headwind.
@@ -207,11 +262,7 @@ def device_posture(device_id: str) -> dict | None:
         if row is None:
             return None
         snap = json.loads(row["snapshot_json"])
-        events = conn.execute(
-            "SELECT id, event_type, rule_id, level, severity, timestamp, summary "
-            "FROM posture_events WHERE device_number = ? ORDER BY id DESC LIMIT ?",
-            (number, POSTURE_EVENT_LIMIT),
-        ).fetchall()
+        events, hidden = split_posture(conn, number, now or datetime.now(timezone.utc))
     finally:
         conn.close()
     return {
@@ -222,19 +273,8 @@ def device_posture(device_id: str) -> dict | None:
             "lastSync": snap.get("last_update"),
             "polledAt": row["taken_at"],
         },
-        "events": [
-            {
-                "id": e["id"],
-                "time": local_time(e["timestamp"]),
-                "timestamp": e["timestamp"],
-                "eventType": e["event_type"],
-                "ruleId": e["rule_id"],
-                "level": e["level"],
-                "severity": e["severity"],
-                "summary": e["summary"],
-            }
-            for e in events
-        ],
+        "events": events[:POSTURE_EVENT_LIMIT],
+        "hiddenCount": hidden,
     }
 
 

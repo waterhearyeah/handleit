@@ -30,7 +30,7 @@ AGENT = Agent("001", "monitor1", "192.168.1.12", "active", "Microsoft Windows 11
               "10.0.26200", "2026-11-17T11:59:30+00:00")
 # Every field of the frontend `Device` type, plus the two phase 3 additions.
 DEVICE_KEYS = {"id", "name", "kind", "os", "ip", "mac", "status", "source", "lastSeen",
-               "position", "alerts", "alertCounts", "mock"}
+               "position", "alerts", "alertCounts", "hiddenCount", "mock"}
 
 
 def alert_line(n: int, timestamp: str, level: int, agent_id: str = "001") -> bytes:

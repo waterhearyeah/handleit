@@ -12,6 +12,13 @@ from app.config import settings
 from app.db import connect
 from app.devices import DevicesUnavailable, device_posture, list_devices
 from app.explain import ExplainError, answer_questions, explain
+from app.reviews import (
+    ask_worried_steps,
+    delete_review,
+    list_reviews,
+    review_for_explanation,
+    save_review,
+)
 from app.headwind_poller import start_in_background
 from app.ollama_client import OllamaError
 
@@ -105,18 +112,62 @@ def run_explain(work) -> dict:
         conn.close()
 
 
+def with_review(conn, result: dict) -> dict:
+    """Add the user's decision (or None) to an explanation."""
+    return {**result, "review": review_for_explanation(conn, result["id"])}
+
+
 @app.post("/api/explanations")
 def create_explanation(req: ExplainRequest) -> dict:
     """Explain an alert or posture event in plain language (cached; Llama only when needed)."""
     device = device_for(req.deviceId)
-    return run_explain(lambda conn: explain(conn, llama(), device, req.itemId, req.refresh))
+    return run_explain(lambda conn: with_review(conn, explain(conn, llama(), device, req.itemId, req.refresh)))
 
 
 @app.post("/api/explanations/{explanation_id}/answers")
 def answer_explanation(explanation_id: int, req: AnswersRequest) -> dict:
     """Store the user's answers to the explanation's questions and return Llama's conclusion."""
     device = device_for(req.deviceId)
-    return run_explain(lambda conn: answer_questions(conn, llama(), device, explanation_id, req.answers))
+    return run_explain(lambda conn: with_review(
+        conn, answer_questions(conn, llama(), device, explanation_id, req.answers)))
+
+
+class ReviewRequest(BaseModel):
+    deviceId: str
+    explanationId: int
+    outcome: str  # hidden / watching / flagged
+
+
+class StepsRequest(BaseModel):
+    deviceId: str
+
+
+@app.get("/api/reviews")
+def get_reviews(device_id: str | None = None, outcome: str | None = None,
+                severity: str | None = None) -> list[dict]:
+    """Reviewed alerts for the Reviewed page; flagged first, then most recent."""
+    return run_explain(lambda conn: list_reviews(conn, device_id=device_id, outcome=outcome,
+                                                 severity=severity))
+
+
+@app.post("/api/reviews")
+def create_review(req: ReviewRequest) -> dict:
+    """Save the user's outcome after Llama's conclusion (for "flagged", Llama also writes steps)."""
+    device = device_for(req.deviceId)
+    return run_explain(lambda conn: save_review(conn, llama(), device, req.explanationId, req.outcome))
+
+
+@app.post("/api/reviews/{review_id}/steps")
+def retry_steps(review_id: int, req: StepsRequest) -> dict:
+    """Ask Llama again for the steps of a flagged alert."""
+    device = device_for(req.deviceId)
+    return run_explain(lambda conn: ask_worried_steps(conn, llama(), device, review_id))
+
+
+@app.delete("/api/reviews/{review_id}", status_code=204)
+def bring_back(review_id: int) -> None:
+    """Forget the decision, so the alert is open again; the explanation is kept."""
+    run_explain(lambda conn: delete_review(conn, review_id))
 
 
 if __name__ == "__main__":

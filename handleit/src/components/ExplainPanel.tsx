@@ -1,32 +1,20 @@
 import { useEffect, useState } from 'react'
-import { fetchExplanation, sendAnswers, type Answer, type Explanation } from '../data/explain'
+import { fetchExplanation, sendAnswers, type Answer, type Explanation, type Review } from '../data/explain'
+import { dateTime as shortDate, useElapsed } from '../data/format'
+import { ReviewChoice } from './ReviewChoice'
 
 const CHOICES: [Answer, string][] = [['yes', 'Yes'], ['no', 'No'], ['not_sure', 'Not sure']]
 
-/** Seconds since `running` became true, so a slow CPU answer does not look frozen. */
-function useElapsed(running: boolean): number {
-  const [seconds, setSeconds] = useState(0)
-  useEffect(() => {
-    if (!running) return
-    const start = Date.now()
-    const timer = window.setInterval(() => setSeconds(Math.round((Date.now() - start) / 1000)), 1000)
-    return () => {
-      window.clearInterval(timer)
-      setSeconds(0)
-    }
-  }, [running])
-  return seconds
-}
-
-function shortDate(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—'
-}
-
 /**
- * Llama's plain-language explanation of one alert or posture event.
+ * Llama's plain-language explanation of one alert or posture event, then the user's decision.
  * All AI text is rendered as plain text (React escapes it); nothing in it is ever run.
+ * `onReviewed` tells the page a decision was saved, so it can refresh its list.
  */
-export function ExplainPanel({ deviceId, itemId }: { deviceId: string; itemId: string }) {
+export function ExplainPanel({ deviceId, itemId, onReviewed }: {
+  deviceId: string
+  itemId: string
+  onReviewed?: (review: Review) => void
+}) {
   const [data, setData] = useState<Explanation | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'explain' | 'answers' | null>('explain')
@@ -155,6 +143,17 @@ export function ExplainPanel({ deviceId, itemId }: { deviceId: string; itemId: s
 
       <h3>What you can do</h3>
       <ul>{(conclusion?.nextSteps ?? explanation.nextSteps).map((s, i) => <li key={i}>{s}</li>)}</ul>
+
+      {conclusion && (
+        <ReviewChoice
+          data={data}
+          deviceId={deviceId}
+          onChange={(review) => {
+            setData({ ...data, review })
+            onReviewed?.(review)
+          }}
+        />
+      )}
 
       {error && <p className="muted">{error}</p>}
       <p className="mono faint small note">

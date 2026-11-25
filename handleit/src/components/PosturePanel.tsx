@@ -1,17 +1,40 @@
 import { Fragment, useState } from 'react'
+import { Link } from 'react-router'
 import { show, type Device } from '../data/devices'
+import { bringBack, type Review } from '../data/explain'
+import { dateTime as when } from '../data/format'
 import { usePosture } from '../data/useDevices'
 import { ExplainPanel } from './ExplainPanel'
+import { HiddenNotice, ReviewTagChip } from './ReviewBits'
 
-/** Show an ISO time as local date and time, or a dash. */
-function when(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—'
-}
-
-/** Current posture and recent posture events of a Headwind (Android) device. */
-export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: Device['alertCounts'] }) {
-  const { data, loading, error } = usePosture(deviceId)
+/**
+ * Current posture and recent posture events of a Headwind (Android) device.
+ * `onChange` tells the device page a decision was saved, so its counts refresh.
+ */
+export function PosturePanel({ deviceId, counts, onChange }: {
+  deviceId: string
+  counts: Device['alertCounts']
+  onChange: () => void
+}) {
+  const { data, loading, error, reload } = usePosture(deviceId)
   const [explaining, setExplaining] = useState<number | null>(null) // event id with its panel open
+  const [hiddenNow, setHiddenNow] = useState<Review | null>(null) // just hidden: offer Undo
+
+  function reviewed(review: Review) {
+    if (review.outcome === 'hidden') setHiddenNow(review)
+    reload()
+    onChange()
+  }
+
+  function undoHide() {
+    if (!hiddenNow) return
+    bringBack(hiddenNow.id)
+      .then(() => {
+        reload()
+        onChange()
+      })
+      .finally(() => setHiddenNow(null))
+  }
 
   return (
     <section className="alerts">
@@ -19,12 +42,18 @@ export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: D
         <h2>Device posture</h2>
         <span className="eyebrow faint">
           Last 24 hours · {counts.high} high · {counts.medium} medium · {counts.low} low
+          {data && data.hiddenCount > 0 && (
+            <> · <Link className="hidden-link" to={`/reviewed?device=${encodeURIComponent(deviceId)}`}>
+              {data.hiddenCount} hidden →
+            </Link></>
+          )}
         </span>
       </div>
+      {hiddenNow && <HiddenNotice review={hiddenNow} onUndo={undoHide} onClose={() => setHiddenNow(null)} />}
 
       {loading ? (
         <p className="muted empty">Loading posture…</p>
-      ) : error || !data ? (
+      ) : !data ? (
         <p className="muted empty">Could not load posture. {error}</p>
       ) : (
         <>
@@ -52,7 +81,7 @@ export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: D
               <tbody>
                 {data.events.map((e) => (
                   <Fragment key={e.id}>
-                  <tr>
+                  <tr className={e.review === 'flagged' ? 'row-flagged' : undefined}>
                     <td className="mono">{e.time}</td>
                     <td>
                       <span className={`sev sev-${e.severity}`}>{e.severity}</span>{' '}
@@ -60,7 +89,7 @@ export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: D
                     </td>
                     <td className="mono">{e.ruleId}</td>
                     {/* Plain text only: package names come from the device. */}
-                    <td>{e.summary}</td>
+                    <td>{e.summary} <ReviewTagChip tag={e.review} /></td>
                     <td className="explain-cell">
                       <button type="button" className="btn small" aria-expanded={explaining === e.id}
                         onClick={() => setExplaining(explaining === e.id ? null : e.id)}>
@@ -70,7 +99,9 @@ export function PosturePanel({ deviceId, counts }: { deviceId: string; counts: D
                   </tr>
                   {explaining === e.id && (
                     <tr className="explain-row">
-                      <td colSpan={5}><ExplainPanel deviceId={deviceId} itemId={String(e.id)} /></td>
+                      <td colSpan={5}>
+                        <ExplainPanel deviceId={deviceId} itemId={String(e.id)} onReviewed={reviewed} />
+                      </td>
                     </tr>
                   )}
                   </Fragment>
