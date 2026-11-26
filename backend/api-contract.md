@@ -234,3 +234,56 @@ interface Review {
   worriedSteps: { steps: string[]; getHelp: string } | null   // flagged only; fixed list
 }
 ```
+
+## Sources (Customize page)
+
+Each slot (`host`, `mobile`, `network`) is filled by one tool. The default
+comes from `HOST_SOURCE`, `MOBILE_SOURCE` and `NETWORK_SOURCE` in `.env`; a
+choice saved here overrides it.
+
+### `GET /api/sources`
+
+`200` → `SlotView[]`, in slot order. Checking each tool's status calls it, so
+this can take a few seconds.
+
+```ts
+interface SlotView {
+  slot: 'host' | 'mobile' | 'network'
+  title: string              // "Host security"
+  about: string
+  current: string            // a tool name, or "none"
+  status: { state: 'connected' | 'unreachable' | 'not-used'; text: string }
+  options: ToolView[]
+}
+
+interface ToolView {          // fixed text from app/sources/catalog.py, never AI-written
+  name: string                // e.g. "wazuh", "adguard"
+  title: string
+  licence: 'open-source' | 'free-tier' | 'subscription'
+  licenceNote: string         // e.g. "GPL-2.0, free"
+  summary: string
+  docs: string                // official documentation link
+  guide: string[]             // install steps
+  supported: boolean          // true if handleit has an adapter, so it can be chosen
+  env: { name: string; set: boolean }[]   // .env settings it needs; values are never sent
+}
+```
+
+### `PUT /api/sources/{slot}`
+
+Request: `{ "name": "headwind" }`, or `"none"` to leave the slot empty.
+Saves the choice, switches the background collectors over, and returns
+`SlotView[]` like `GET`. `400` for a tool without an adapter or an unknown
+slot.
+
+### `POST /api/sources/{slot}/{name}/ask`
+
+Request: `{ "question": "What is port 53?" }` (up to 500 characters). The
+local Llama answers using the tool's fixed install guide as data.
+
+`200` → `{ answer: string, model: string, generationMs: number, fallback: boolean }`.
+`answer` is AI-written plain text, at most about 150 words; with
+`fallback: true` it is a fixed message pointing to the official
+documentation (Llama unavailable). `400` for an empty question, `404` for a
+tool not in the catalogue.
+

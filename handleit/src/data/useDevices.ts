@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Device, DevicePosture } from './devices'
 import type { Review } from './explain'
+import type { SlotView } from './sources'
 
 interface ApiState<T> {
   data: T | null
@@ -63,4 +64,9 @@ export function useReviews(filters: { device: string; outcome: string; severity:
   if (filters.severity) params.set('severity', filters.severity)
   const query = params.toString()
   return useApi<Review[]>(`/api/reviews${query ? `?${query}` : ''}`)
+}
+
+/** The Customize page's slots from GET /api/sources. */
+export function useSources(): ApiState<SlotView[]> {
+  return useApi<SlotView[]>('/api/sources')
 }

@@ -96,3 +96,10 @@ CREATE TABLE IF NOT EXISTS reviews (
     covered_until      TEXT,                   -- newest Wazuh alert of the rule when reviewed
     daily_average      REAL                    -- Wazuh alerts per day in the 7 days before reviewing
 );
+
+-- The tool chosen for each slot on the Customize page; overrides HOST/MOBILE/NETWORK_SOURCE in .env.
+CREATE TABLE IF NOT EXISTS source_choices (
+    slot       TEXT PRIMARY KEY CHECK (slot IN ('host', 'mobile', 'network')),
+    name       TEXT NOT NULL,          -- an adapter name, or 'none'
+    chosen_at  TEXT NOT NULL           -- UTC ISO 8601
+);

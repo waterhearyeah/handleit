@@ -48,7 +48,8 @@ filled by one adapter in `app/sources/`, chosen in `.env`:
 | network | What crosses the network (DNS) | `NETWORK_SOURCE` | `none` | none yet |
 
 `none` leaves a slot empty. An unknown name stops the API at start-up with
-the list of valid names.
+the list of valid names. A choice made on the **Customize** page (see below)
+is saved in the `source_choices` table and overrides `.env`.
 
 Every adapter follows the contract in `app/sources/base.py`: it lists its
 tool's devices in the frontend's `Device` shape, stores its tool's new events
@@ -65,7 +66,33 @@ To add a tool:
 2. Register it under its slot in `SOURCES` in `app/sources/registry.py`.
 3. Add it, with fake tool data, to `ADAPTERS` in `tests/test_sources.py`, and
    make the contract tests pass.
-4. Set the slot's variable in `.env`, e.g. `NETWORK_SOURCE=<tool>`.
+4. Give its catalogue entry in `app/sources/catalog.py` the `.env` settings
+   it needs, then choose it on the Customize page or set the slot's variable
+   in `.env`, e.g. `NETWORK_SOURCE=<tool>`.
+
+### Customize page
+
+The **Customize** link in the top bar opens a page with one card per slot:
+
+- the tool in use and whether it answers right now ("Connected · 2 devices",
+  "Not reachable" with the reason, or "Not used");
+- a dropdown of every tool in the catalogue (`app/sources/catalog.py`), each
+  labelled **Open source**, **Free tier** or **Subscription**, and
+  "guide only" when handleit has no adapter for it yet;
+- for the chosen tool: its licence, what it does, the `.env` settings its
+  adapter needs (shown only as *set* or *missing*, never their values), a
+  fixed install guide and a link to its official documentation;
+- **Use** switches a supported tool in straight away (the background
+  collectors restart); tools without an adapter cannot be chosen;
+- **Ask the AI about this guide**: the local Llama answers a question with
+  the fixed guide given to it as data (`app/guide_chat.py`). It is told never
+  to invent commands, addresses or passwords, and to point to the official
+  documentation instead. If Llama is down, a fixed answer with the
+  documentation link is shown.
+
+The licences and guides are written in code, never by the AI. They were
+checked against each project's own site in November 2026; the steps stay
+general because exact commands change between versions.
 
 ## Alerts
 
@@ -154,6 +181,8 @@ Full types are in `api-contract.md`.
 | `GET /api/devices/{id}/posture` | A Headwind phone's current posture and recent posture events; `404` for other devices |
 | `POST /api/explanations` | Llama's explanation of an alert or posture event (see below) |
 | `GET`/`POST`/`DELETE /api/reviews` | The user's decisions after an explanation (see below) |
+| `GET /api/sources`, `PUT /api/sources/{slot}` | The Customize page: tools per slot, and switching |
+| `POST /api/sources/{slot}/{name}/ask` | Ask the local Llama about a tool's install guide |
 
 `/api/devices` (`app/devices.py`) merges the devices of the active sources:
 

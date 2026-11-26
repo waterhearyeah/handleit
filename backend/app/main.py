@@ -13,8 +13,11 @@ from app.db import connect
 from app.devices import DevicesUnavailable, device_posture, list_alerts, list_devices
 from app.explain import ExplainError, answer_questions, explain
 from app.reviews import delete_review, list_reviews, review_for_explanation, save_review
-from app.collector import start_in_background
-from app.sources.registry import active_sources
+from app import collector
+from app.guide_chat import ask_guide
+from app.sources import catalog
+from app.sources.overview import overview
+from app.sources.registry import SOURCES, UnknownSource, active_sources, save_choice
 from app.ollama_client import OllamaError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -24,9 +27,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s
 async def lifespan(app: FastAPI):
     """Check the configured sources, then run their collectors for as long as the API is up."""
     active_sources()  # an unknown HOST/MOBILE/NETWORK_SOURCE stops the API here, with the reason
-    stop = start_in_background()
+    collector.start()
     yield
-    stop.set()
+    collector.stop()
 
 
 app = FastAPI(title="handleit API", lifespan=lifespan)
@@ -165,6 +168,43 @@ def create_review(req: ReviewRequest) -> dict:
 def bring_back(review_id: int) -> None:
     """Forget the decision, so the alert is open again; the explanation is kept."""
     run_explain(lambda conn: delete_review(conn, review_id))
+
+
+class SourceChoice(BaseModel):
+    name: str  # an adapter name for the slot, or "none"
+
+
+class GuideQuestion(BaseModel):
+    question: str
+
+
+@app.get("/api/sources")
+def sources() -> list[dict]:
+    """The Customize page: each slot's current tool, whether it answers, and every option."""
+    return overview()
+
+
+@app.put("/api/sources/{slot}")
+def choose_source(slot: str, req: SourceChoice) -> list[dict]:
+    """Use another tool for a slot (only tools with an adapter), then show the page again."""
+    try:
+        save_choice(slot, req.name.strip().lower())
+    except UnknownSource as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    collector.restart()
+    return overview()
+
+
+@app.post("/api/sources/{slot}/{name}/ask")
+def ask_about_guide(slot: str, name: str, req: GuideQuestion) -> dict:
+    """Ask the local Llama a question about one tool's fixed install guide."""
+    tool = catalog.find(slot, name)
+    if tool is None:
+        raise HTTPException(status_code=404, detail=f"No {name} tool in the {slot} slot")
+    try:
+        return ask_guide(llama(), tool, name in SOURCES[slot], req.question)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 if __name__ == "__main__":

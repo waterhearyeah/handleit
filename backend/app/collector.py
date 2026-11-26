@@ -1,6 +1,7 @@
 """Background collection: each active source with a poll interval stores its new events.
 
-The FastAPI app starts one daemon thread per such source (see app/main.py).
+The FastAPI app starts one daemon thread per such source (see app/main.py),
+and restarts them when a different tool is chosen on the Customize page.
 Today that is Headwind (posture snapshots); Wazuh alerts are collected by
 `python -m app.ingester` instead, so the Wazuh adapter has no poll interval.
 """
@@ -16,6 +17,9 @@ from app.sources.registry import active_sources
 
 log = logging.getLogger("handleit.collector")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # no per-request lines
+
+_stop = threading.Event()
+_threads: list[threading.Thread] = []
 
 
 def run(source: Source, stop: threading.Event, once: bool = False) -> None:
@@ -35,11 +39,26 @@ def run(source: Source, stop: threading.Event, once: bool = False) -> None:
         conn.close()
 
 
-def start_in_background() -> threading.Event:
-    """Start one collector thread per source that polls; set the returned event to stop them."""
-    stop = threading.Event()
+def start() -> None:
+    """Start one collector thread per active source that polls."""
+    global _stop
+    _stop = threading.Event()
     for source in active_sources():
         if source.poll_seconds:
-            threading.Thread(target=run, args=(source, stop), name=f"collect-{source.name}",
-                             daemon=True).start()
-    return stop
+            thread = threading.Thread(target=run, args=(source, _stop), name=f"collect-{source.name}", daemon=True)
+            thread.start()
+            _threads.append(thread)
+
+
+def stop() -> None:
+    """Stop the collector threads, waiting for any collection in progress to finish."""
+    _stop.set()
+    for thread in _threads:
+        thread.join(timeout=30)
+    _threads.clear()
+
+
+def restart() -> None:
+    """Switch the collectors to the sources chosen now (after a change on the Customize page)."""
+    stop()
+    start()

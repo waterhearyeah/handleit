@@ -1,12 +1,20 @@
-"""Which tool fills each slot, chosen by name in backend/.env.
+"""Which tool fills each slot.
+
+The default comes from backend/.env:
 
     HOST_SOURCE=wazuh       MOBILE_SOURCE=headwind       NETWORK_SOURCE=none
 
+A choice saved on the Customize page (table `source_choices`) overrides it.
+Only tools with an adapter can be chosen; "none" leaves a slot empty.
+
 To add a tool: write an adapter that follows app/sources/base.py, add it to
-SOURCES under its slot, and set the slot's variable to its name.
+SOURCES under its slot, and list it in app/sources/catalog.py.
 """
 
+from datetime import datetime, timezone
+
 from app.config import settings
+from app.db import connect
 from app.sources.base import SLOTS, Source
 from app.sources.headwind import HeadwindSource
 from app.sources.wazuh import WazuhSource
@@ -22,16 +30,19 @@ SOURCES: dict[str, dict[str, type]] = {
 
 
 class UnknownSource(ValueError):
-    """A slot's variable in .env names a tool that has no adapter."""
+    """A slot is set to a tool that has no adapter, or the slot does not exist."""
 
 
 def chosen() -> dict[str, str]:
-    """The tool name configured for each slot, e.g. {"host": "wazuh", ...}."""
-    return {
-        "host": settings.host_source.strip().lower(),
-        "mobile": settings.mobile_source.strip().lower(),
-        "network": settings.network_source.strip().lower(),
-    }
+    """The tool name for each slot: the Customize page's choice if saved, else .env."""
+    names = {slot: getattr(settings, f"{slot}_source").strip().lower() for slot in SLOTS}
+    conn = connect(settings.database_path)
+    try:
+        for row in conn.execute("SELECT slot, name FROM source_choices"):
+            names[row["slot"]] = row["name"]
+    finally:
+        conn.close()
+    return names
 
 
 def build(slot: str, name: str) -> Source | None:
@@ -45,6 +56,24 @@ def build(slot: str, name: str) -> Source | None:
     return adapter()
 
 
+def save_choice(slot: str, name: str) -> None:
+    """Save the Customize page's choice for a slot and use it from now on."""
+    if slot not in SLOTS:
+        raise UnknownSource(f"There is no {slot!r} slot; the slots are {', '.join(SLOTS)}")
+    if name != NONE and name not in SOURCES[slot]:
+        raise UnknownSource(f"{name} has no adapter yet, so handleit cannot use it for the {slot} slot")
+    conn = connect(settings.database_path)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO source_choices (slot, name, chosen_at) VALUES (?, ?, ?)",
+                (slot, name, datetime.now(timezone.utc).isoformat()),
+            )
+    finally:
+        conn.close()
+    reset()
+
+
 _active: list[Source] | None = None  # built once, so each adapter keeps its login token
 
 
@@ -52,5 +81,12 @@ def active_sources() -> list[Source]:
     """The adapters in use, in slot order (host, mobile, network)."""
     global _active
     if _active is None:
-        _active = [s for slot in SLOTS if (s := build(slot, chosen()[slot])) is not None]
+        names = chosen()
+        _active = [s for slot in SLOTS if (s := build(slot, names[slot])) is not None]
     return _active
+
+
+def reset() -> None:
+    """Forget the built adapters, so the next active_sources() uses the current choices."""
+    global _active
+    _active = None

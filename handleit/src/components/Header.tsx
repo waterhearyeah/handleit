@@ -12,6 +12,7 @@ export function Header() {
           <span>Home network</span>
         </Link>
         <NavLink to="/reviewed" className="nav-link">Reviewed</NavLink>
+        <NavLink to="/customize" className="nav-link">Customize</NavLink>
       </nav>
       <span className="mono muted url">{window.location.host + pathname}</span>
       <span className="net">

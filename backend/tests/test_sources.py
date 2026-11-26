@@ -79,6 +79,12 @@ def conn(tmp_path):
     return connect(tmp_path / "test.db")
 
 
+@pytest.fixture(autouse=True)
+def own_database(tmp_path, monkeypatch):
+    """Every test here uses its own database, so choices saved on the Customize page do not leak in."""
+    monkeypatch.setattr(registry.settings, "database_path", str(tmp_path / "choices.db"))
+
+
 # ---- The contract ----
 
 def test_adapter_describes_itself(make):
