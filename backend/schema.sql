@@ -75,9 +75,10 @@ CREATE TABLE IF NOT EXISTS explanations (
     cache_key        TEXT NOT NULL UNIQUE,  -- wazuh:<agent>:<rule> or headwind:<number>:<event id>
     device_id        TEXT NOT NULL,         -- frontend device id, e.g. agent-002, hw-realphone
     item_id          TEXT NOT NULL,         -- the alert or posture event that was clicked
-    model            TEXT NOT NULL,
+    model            TEXT NOT NULL,         -- one model in this project: llama3.2:3b
     created_at       TEXT NOT NULL,         -- UTC ISO 8601
-    explanation_json TEXT NOT NULL,         -- summary, reasons, harm, questions, next steps
+    generation_ms    INTEGER,               -- how long Llama took to write it
+    explanation_json TEXT NOT NULL,         -- what happened, why it matters, reasons, questions
     answers_json     TEXT,                  -- the user's yes / no / not sure answers
     conclusion_json  TEXT                   -- Llama's follow-up after the answers
 );
@@ -93,6 +94,5 @@ CREATE TABLE IF NOT EXISTS reviews (
     outcome            TEXT NOT NULL CHECK (outcome IN ('hidden', 'watching', 'flagged')),
     reviewed_at        TEXT NOT NULL,          -- UTC ISO 8601
     covered_until      TEXT,                   -- newest Wazuh alert of the rule when reviewed
-    daily_average      REAL,                   -- Wazuh alerts per day in the 7 days before reviewing
-    worried_steps_json TEXT                    -- Llama's steps for a flagged pattern
+    daily_average      REAL                    -- Wazuh alerts per day in the 7 days before reviewing
 );

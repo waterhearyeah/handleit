@@ -25,6 +25,8 @@ from app.wazuh_client import Agent, WazuhClient, WazuhError
 log = logging.getLogger("handleit.devices")
 
 ALERT_WINDOW = timedelta(hours=24)
+SEVERITIES = ("low", "medium", "high")
+MAX_ALERT_LIMIT = 1000
 POSTURE_EVENT_LIMIT = 50
 HEADWIND_ID_PREFIX = "hw-"
 # No source knows where a device sits on the map: slots are given in list order.
@@ -152,6 +154,53 @@ def split_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> tupl
 def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> list[dict]:
     """Return an agent's open alerts from the last 24 hours (see split_alerts)."""
     return split_alerts(conn, agent_id, now)[0]
+
+
+def list_alerts(conn: sqlite3.Connection, device_id: str | None = None, severity: str | None = None,
+                limit: int = 200, now: datetime | None = None) -> list[dict]:
+    """Stored Wazuh alerts for GET /api/alerts, newest first.
+
+    Each is a frontend `SecurityAlert` plus its `deviceId` and full `timestamp`.
+    Hidden alerts are included, tagged "hidden". Raises ValueError for a bad filter.
+    """
+    now = now or datetime.now(timezone.utc)
+    clauses, params = [], []
+    if device_id:
+        if not device_id.startswith("agent-"):
+            raise ValueError("Only Windows devices (agent-...) have alerts; "
+                             "phones have posture events at /api/devices/{id}/posture")
+        clauses.append("agent_id = ?")
+        params.append(device_id.removeprefix("agent-"))
+    if severity:
+        if severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of: {', '.join(SEVERITIES)}")
+        clauses.append("severity = ?")  # stored at ingest from rule.level
+        params.append(severity)
+    if not 1 <= limit <= MAX_ALERT_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_ALERT_LIMIT}")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = conn.execute(
+        "SELECT wazuh_alert_id, agent_id, timestamp, rule_id, rule_level, rule_description "
+        f"FROM alerts {where} ORDER BY timestamp DESC LIMIT ?",
+        (*params, limit),
+    )
+    reviews: dict[str, dict] = {}  # agent id -> its reviews, looked up once
+    alerts = []
+    for row in rows:
+        agent = row["agent_id"]
+        if agent not in reviews:
+            reviews[agent] = device_reviews(conn, f"agent-{agent}", now)
+        alerts.append({
+            "id": row["wazuh_alert_id"],
+            "deviceId": f"agent-{agent}",
+            "timestamp": row["timestamp"],
+            "time": local_time(row["timestamp"]),
+            "level": row["rule_level"],
+            "ruleId": row["rule_id"],
+            "description": row["rule_description"],
+            "review": review_tag(reviews[agent].get(f"wazuh:{agent}:{row['rule_id']}"), row["timestamp"]),
+        })
+    return alerts
 
 
 # ---- Android (Headwind) ----

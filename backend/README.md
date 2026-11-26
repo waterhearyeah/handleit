@@ -116,7 +116,10 @@ Full types are in `api-contract.md`.
 |---|---|
 | `GET /api/health` | `{"status": "ok"}` |
 | `GET /api/devices` | Every device, in the frontend's `Device` shape |
+| `GET /api/alerts?device_id=&severity=&limit=` | Stored Wazuh alerts, newest first |
 | `GET /api/devices/{id}/posture` | A Headwind phone's current posture and recent posture events; `404` for other devices |
+| `POST /api/explanations` | Llama's explanation of an alert or posture event (see below) |
+| `GET`/`POST`/`DELETE /api/reviews` | The user's decisions after an explanation (see below) |
 
 `/api/devices` (`app/devices.py`) merges:
 
@@ -153,9 +156,17 @@ the next poll, then reload the page.
 ## AI explanations (Llama)
 
 On a device page, **Explain** next to an alert or posture event asks a local
-Llama 3.2 3B (through Ollama) to explain it to a non-technical reader: what it
-means, why it keeps showing, possible reasons, how harmful it could be, and
-one to three yes/no questions. Answering the questions gives a conclusion.
+Llama 3.2 3B (through Ollama, never a cloud API) to explain it to a
+non-technical reader under three headings:
+
+- **What happened** and **Why it matters**: written by Llama, about 120 words
+  together.
+- **What you can do**: a fixed list of 1-3 actions per rule ID in
+  `app/recommendations.py`, shown word for word. Rules not in the table get a
+  generic list. The AI never chooses actions.
+
+Below that, Llama gives possible reasons and one to three yes/no questions;
+answering them gives a conclusion, after which the user can review the alert.
 
 Set up once:
 
@@ -165,23 +176,36 @@ ollama pull llama3.2:3b
 
 Ollama must be running (it starts with Windows after installing). The
 `OLLAMA_*` settings in `.env` are optional; see `.env.example`.
+`OLLAMA_MODEL` picks the model (default `llama3.2:3b`) and
+`OLLAMA_TIMEOUT_SECONDS` how long to wait (default 60).
 
 How it stays safe (`app/explain.py`):
 
 - **Severity never comes from the AI.** The rule level decides it; Llama is
-  told the severity is final, its answer has no severity field, and the UI
-  shows the rule's severity.
-- **Counts are facts, not guesses.** How often an alert appeared is counted
-  in SQL and given to Llama.
-- **Device text is untrusted.** Alert fields and package names are capped and
-  sent only inside a `<data>` block as escaped JSON; the system prompt tells
-  Llama never to follow instructions inside it.
+  told the severity is final, its answer has no severity field, and any
+  severity it adds anyway is dropped.
+- **Facts, not guesses.** When the alert was recorded and how often it
+  appeared are counted in SQL and given to Llama.
+- **Device text is untrusted.** Alert fields, the device name and package
+  names are capped at 200 characters and sent only inside a `<data>` block as
+  escaped JSON; the system prompt tells Llama never to follow instructions
+  inside it. Llama's own earlier answers go in that block too.
 - **Fixed answer shape.** Llama must answer a JSON schema; anything else is
-  retried once, then rejected. The text is shown as plain text and nothing is
-  ever executed from it.
-- **Cached.** Explanations are stored in the `explanations` table, one per
-  device and rule (or posture event), so Llama runs only on the first click
-  or when **Ask again** is pressed.
+  retried once. Extra fields (its own advice, a severity) are dropped. The text
+  is shown as plain text and nothing is ever executed from it.
+- **Fallback.** If Ollama is down, too slow or answers badly twice, the API
+  returns a standard explanation (rule description plus the fixed actions)
+  with `fallback: true`, and tries Llama again on the next click.
+- **Cached.** Explanations are stored in the `explanations` table with the
+  model name and how long Llama took (`generation_ms`), one per device and
+  rule (or posture event), so Llama runs only on the first click or when
+  **Ask again** is pressed.
+
+Check it from the `backend` folder (Ollama mocked, no model needed):
+
+```powershell
+python -m pytest -v tests/test_explain.py
+```
 
 ## Reviewing alerts
 
@@ -195,8 +219,9 @@ After Llama's conclusion, the Explain panel offers three outcomes
   A rule that was rare comes back on its next alert. A hidden posture event
   covers that one event only.
 - **Keep watching**: stays, with a Watching tag.
-- **I'm worried**: stays, with a Flagged tag at the top, and Llama writes
-  concrete steps to check or contain the problem.
+- **I'm worried**: stays, with a Flagged tag at the top, and shows a fixed
+  list of steps to check or contain the problem (`WORRIED_STEPS` in
+  `app/recommendations.py`). No AI is involved in reviewing.
 
 Only the current decision is kept per alert pattern; **Bring back** on the
 Reviewed page forgets it. The spike rule counts alerts the ingester has
@@ -221,9 +246,14 @@ stored, so it only works while `python -m app.ingester` runs.
   `HEADWIND_POLL_SECONDS` (default 300 s) after the change, plus the time
   the device takes to sync with Headwind.
 - **AI explanations can be wrong.** A 3B model sometimes misnames a Windows
-  service or invents a pattern the counts do not show; the panel says so.
-  It takes about 40 seconds per answer on the lab laptop's CPU, and loading
-  the model needs about 2.5 GB of free RAM.
+  service, invents a pattern the counts do not show, or repeats a rating it
+  finds in the alert data (a CVE marked "High" while the rule's severity is
+  medium); the panel says AI can be wrong, and the severity chip always shows
+  the rule's value. An answer takes 30-40 seconds on the lab laptop's CPU, and
+  loading the model needs about 2.5 GB of free RAM.
+- **One model.** Explanations are cached per device and rule, not per model.
+  The project uses only `llama3.2:3b`; switching `OLLAMA_MODEL` would reuse
+  answers cached by the previous model until **Ask again** is pressed.
 - **Prompt injection is reduced, not impossible.** Device text is fenced off
   as data, but a small model can still be swayed by it. Because the AI cannot
   change severity or trigger any action, the worst case is a misleading

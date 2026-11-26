@@ -50,6 +50,24 @@ interface SecurityAlert {
 Android online/offline: `online` when Headwind's last update is within
 `HEADWIND_OFFLINE_MINUTES` (default 15).
 
+## `GET /api/alerts?device_id=&severity=&limit=`
+
+Stored Wazuh alerts, newest first. All filters are optional: `device_id`
+(`agent-...` only; phones have posture events instead), `severity` (`low`,
+`medium`, `high`, from `rule.level`), `limit` (1-1000, default 200). Hidden
+alerts are included, tagged `review: "hidden"`. Alerts of the manager itself
+come as `deviceId: "agent-000"`. `400` for a bad filter.
+
+`200` → `StoredAlert[]`
+
+```ts
+interface StoredAlert extends SecurityAlert {   // SecurityAlert, see GET /api/devices
+  deviceId: string           // "agent-001"
+  timestamp: string          // as Wazuh wrote it, e.g. "2026-11-26T02:36:41.120+0000"
+  // review may also be 'hidden' here
+}
+```
+
 ## `GET /api/devices/{id}/posture`
 
 Headwind devices only (`id` starts with `hw-`). Read from the poller's last
@@ -92,27 +110,36 @@ Treat it as untrusted text: display it, never place it inside an instruction.
 ## `POST /api/explanations`
 
 A plain-language explanation of a Wazuh alert or a posture event, written by
-a local Llama (Ollama). Explanations are cached: one per device and Wazuh
-rule (every alert of the same rule on a device shares it), or one per posture
-event. Llama is only asked when nothing is cached or `refresh` is true; that
-can take a minute on a CPU.
+a local Llama (Ollama, model `OLLAMA_MODEL`, default `llama3.2:3b`).
+
+- **Three headings.** Llama writes "What happened" and "Why it matters"
+  (about 120 words together). "What you can do" is a fixed list per rule ID
+  from `app/recommendations.py`, never written by the AI.
+- **Cached** in the `explanations` table: one per device and Wazuh rule (every
+  alert of the same rule on a device shares it), or one per posture event.
+  Llama is only asked when nothing is cached or `refresh` is true. The cache is
+  not split by model, as the project uses one model.
+- **Fallback.** If Ollama is down, slower than `OLLAMA_TIMEOUT_SECONDS`
+  (default 60), or answers in the wrong shape twice, a standard explanation
+  built from the rule description and the fixed actions is returned with
+  `fallback: true`, `id: null` and no questions. It is not cached.
 
 Request: `{ "deviceId": "agent-002", "itemId": "<Wazuh alert id or posture event id>", "refresh": false }`
 
 `200` → `Explanation`. `404` if the device has no such alert or event.
-`503` with a reason if Ollama is not running, too slow, or answered in the
-wrong shape twice.
 
 ```ts
 interface Explanation {
-  id: number                 // send answers to this id
+  id: number | null          // send answers to this id; null for a fallback
   deviceId: string
   itemId: string
+  severity: 'low' | 'medium' | 'high'   // from the rule level; the AI never sets it
   facts: {                   // counted by the backend, never by the AI
     source: string           // "Wazuh" or "Headwind MDM"
     ruleId: string
     level: number
-    severity: 'low' | 'medium' | 'high'   // from the rule level; the AI never sets it
+    severity: 'low' | 'medium' | 'high'
+    alertTime: string        // when the clicked alert or event was recorded
     countLast24h: number
     countLast7d: number
     countTotal: number
@@ -120,19 +147,20 @@ interface Explanation {
     firstSeen: string | null
     lastSeen: string | null
   }
-  explanation: {             // AI-written text: display as plain text only
-    summary: string
-    whyItRepeats: string
-    possibleReasons: string[]   // up to 3, most likely first
-    harm: string
-    questions: string[]         // 1-3 yes/no questions for the user
-    nextSteps: string[]
+  explanation: {
+    whatHappened: string        // AI-written (fixed text for a fallback): plain text only
+    whyItMatters: string        // AI-written (fixed text for a fallback): plain text only
+    whatYouCanDo: string[]      // fixed list for the rule, never from the AI
+    possibleReasons: string[]   // AI-written, up to 3, most likely first; [] for a fallback
+    questions: string[]         // AI-written, 1-3 yes/no questions; [] for a fallback
   }
   answers: ('yes' | 'no' | 'not_sure')[] | null
-  conclusion: { summary: string; nextSteps: string[] } | null
+  conclusion: { summary: string } | null   // AI-written
   model: string              // e.g. "llama3.2:3b"
   createdAt: string          // ISO 8601 UTC
+  generationMs: number | null   // how long Llama took (or took to fail, for a fallback)
   cached: boolean
+  fallback: boolean          // true: Llama was unavailable, standard text shown
   review: Review | null      // the user's decision for this pattern, if made
 }
 ```
@@ -144,7 +172,9 @@ one answer per question. Stores the answers and asks Llama for a conclusion.
 
 `200` → the updated `Explanation`, with `answers` and `conclusion` filled.
 `400` if the number or values of the answers are wrong, `404` for an unknown
-explanation or one that belongs to another device, `503` as above.
+explanation or one that belongs to another device, `409` for an explanation
+stored in the earlier format (open it again to refresh it), `503` if Ollama
+fails (there is no fallback for a conclusion).
 
 ## Reviews
 
@@ -156,22 +186,15 @@ Only the current decision is kept per pattern. Severity is never changed.
 |---|---|
 | `hidden` | Left out of device lists and counts. A hidden Wazuh rule comes back (`status: "came_back"`) when its new alerts in the last 24 h exceed 3x its daily average over the 7 days before hiding, or any new alert is level 12+. Then only the new alerts show, tagged `back`. A hidden posture event stays hidden. |
 | `watching` | Stays, tagged `watching`. |
-| `flagged` | Stays, tagged `flagged` and listed first. Llama also writes `worriedSteps`. |
+| `flagged` | Stays, tagged `flagged` and listed first, with the fixed `worriedSteps`. |
 
 ### `POST /api/reviews`
 
 Request: `{ "deviceId": "agent-002", "explanationId": 12, "outcome": "hidden" }`
 
-`200` → `Review`, plus `stepsError: string | null` (set when Llama could not
-write the steps for a flag; the flag is still saved). `400` for an unknown
-outcome or an explanation without a conclusion yet, `404` for an unknown
-explanation or another device's.
-
-### `POST /api/reviews/{id}/steps`
-
-Request: `{ "deviceId": "agent-002" }`. Asks Llama again for a flagged
-review's steps. `200` → `Review` with `stepsError: null`; `400` if the review
-is not flagged; `503` if Ollama fails.
+`200` → `Review`. `400` for an unknown outcome or an explanation without a
+conclusion yet, `404` for an unknown explanation or another device's.
+Nothing here calls the AI.
 
 ### `DELETE /api/reviews/{id}`
 
@@ -205,7 +228,8 @@ interface Review {
   itemId: string
   questions: string[]
   answers: ('yes' | 'no' | 'not_sure')[] | null
-  conclusion: { summary: string; nextSteps: string[] } | null
-  worriedSteps: { steps: string[]; getHelp: string } | null   // flagged only; AI-written text
+  conclusion: { summary: string } | null              // AI-written
+  whatYouCanDo: string[]                               // fixed list for the rule
+  worriedSteps: { steps: string[]; getHelp: string } | null   // flagged only; fixed list
 }
 ```

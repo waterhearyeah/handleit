@@ -6,26 +6,19 @@ explanation covers (one Wazuh rule on one device, or one posture event):
 - hidden:   moves off the device page to the Reviewed page. For a Wazuh rule,
             new alerts stay hidden too, unless they spike (see review_state).
 - watching: stays on the device page with a Watching tag.
-- flagged:  stays, pinned to the top with a Flagged tag, and Llama is asked
-            for concrete steps to check or contain the problem.
+- flagged:  stays, pinned to the top with a Flagged tag, and shows the fixed
+            "I'm worried" steps (app/recommendations.py).
 
-Only the current decision is kept per pattern. Nothing here changes severity.
+Only the current decision is kept per pattern. Nothing here changes severity,
+and nothing here calls the AI.
 """
 
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from app.explain import (
-    WORRIED_SCHEMA,
-    ExplainError,
-    ask,
-    clean_worried,
-    item_context,
-    wazuh_time,
-    worried_prompt,
-)
-from app.ollama_client import OllamaClient, OllamaError
+from app.explain import ExplainError, wazuh_time
+from app.recommendations import WORRIED_GET_HELP, WORRIED_STEPS, actions_for
 from app.severity import severity_from_level
 
 OUTCOMES = ("hidden", "watching", "flagged")
@@ -47,12 +40,9 @@ def wazuh_pattern(key: str) -> tuple[str, str] | None:
 
 # ---- Saving decisions ----
 
-def save_review(conn: sqlite3.Connection, client: OllamaClient, device: dict, explanation_id: int,
-                outcome: str, now: datetime | None = None) -> dict:
-    """Store the user's outcome for an explained pattern; for "flagged", also ask Llama for steps.
-
-    If Llama cannot write the steps, the flag is still saved and `stepsError` says why.
-    """
+def save_review(conn: sqlite3.Connection, device: dict, explanation_id: int, outcome: str,
+                now: datetime | None = None) -> dict:
+    """Store the user's outcome for an explained pattern and return the review."""
     now = now or datetime.now(timezone.utc)
     if outcome not in OUTCOMES:
         raise ExplainError(f"Outcome must be one of: {', '.join(OUTCOMES)}")
@@ -79,43 +69,14 @@ def save_review(conn: sqlite3.Connection, client: OllamaClient, device: dict, ex
             "ON CONFLICT (pattern_key) DO UPDATE SET device_name = excluded.device_name, "
             "explanation_id = excluded.explanation_id, outcome = excluded.outcome, "
             "reviewed_at = excluded.reviewed_at, covered_until = excluded.covered_until, "
-            "daily_average = excluded.daily_average, worried_steps_json = NULL",
+            "daily_average = excluded.daily_average",
             (expl["cache_key"], device["id"], device.get("name") or device["id"], explanation_id,
              outcome, now.isoformat(), covered_until, daily_average),
         )
     review_id = conn.execute(
         "SELECT id FROM reviews WHERE pattern_key = ?", (expl["cache_key"],)
     ).fetchone()[0]
-
-    steps_error = None
-    if outcome == "flagged":
-        try:
-            return ask_worried_steps(conn, client, device, review_id, now)
-        except OllamaError as exc:
-            steps_error = str(exc)  # the flag stays; the UI offers "Try again"
-    return {**get_review(conn, review_id, now), "stepsError": steps_error}
-
-
-def ask_worried_steps(conn: sqlite3.Connection, client: OllamaClient, device: dict, review_id: int,
-                      now: datetime | None = None) -> dict:
-    """Ask Llama for concrete steps for a flagged pattern, store them and return the review."""
-    now = now or datetime.now(timezone.utc)
-    row = conn.execute(
-        "SELECT r.device_id, r.outcome, e.item_id, e.explanation_json, e.conclusion_json "
-        "FROM reviews r JOIN explanations e ON e.id = r.explanation_id WHERE r.id = ?",
-        (review_id,),
-    ).fetchone()
-    if row is None or row["device_id"] != device["id"]:
-        raise ExplainError(f"No review {review_id} for device {device['id']}", 404)
-    if row["outcome"] != "flagged":
-        raise ExplainError("Steps are only written for alerts you flagged as worrying")
-    ctx = item_context(conn, device["id"], row["item_id"], now)
-    prompt = worried_prompt(device, ctx["facts"], ctx["data"], json.loads(row["explanation_json"]),
-                            json.loads(row["conclusion_json"]))
-    steps = ask(client, prompt, WORRIED_SCHEMA, clean_worried)
-    with conn:
-        conn.execute("UPDATE reviews SET worried_steps_json = ? WHERE id = ?", (json.dumps(steps), review_id))
-    return {**get_review(conn, review_id, now), "stepsError": None}
+    return get_review(conn, review_id, now)
 
 
 def delete_review(conn: sqlite3.Connection, review_id: int) -> None:
@@ -223,12 +184,12 @@ def _entry(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> dict:
     expl = conn.execute("SELECT * FROM explanations WHERE id = ?", (row["explanation_id"],)).fetchone()
     explanation = json.loads(expl["explanation_json"])
     conclusion = json.loads(expl["conclusion_json"]) if expl["conclusion_json"] else None
-    steps = json.loads(row["worried_steps_json"]) if row["worried_steps_json"] else None
+    item = _item_summary(conn, row["pattern_key"], expl["item_id"])
     return {
         "id": row["id"],
         "deviceId": row["device_id"],
         "deviceName": row["device_name"],
-        **_item_summary(conn, row["pattern_key"], expl["item_id"]),
+        **item,
         "outcome": row["outcome"],
         "status": state["status"],
         "reviewedAt": row["reviewed_at"],
@@ -239,11 +200,11 @@ def _entry(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> dict:
         "itemId": expl["item_id"],
         "questions": explanation["questions"],
         "answers": json.loads(expl["answers_json"]) if expl["answers_json"] else None,
-        "conclusion": (
-            {"summary": conclusion["summary"], "nextSteps": conclusion["next_steps"]}
-            if conclusion else None
+        "conclusion": {"summary": conclusion["summary"]} if conclusion else None,
+        "whatYouCanDo": actions_for(item["ruleId"]),  # fixed list, not the AI's
+        "worriedSteps": (
+            {"steps": WORRIED_STEPS, "getHelp": WORRIED_GET_HELP} if row["outcome"] == "flagged" else None
         ),
-        "worriedSteps": {"steps": steps["steps"], "getHelp": steps["get_help"]} if steps else None,
     }
 
 

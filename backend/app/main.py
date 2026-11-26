@@ -10,15 +10,9 @@ from pydantic import BaseModel
 from app import ollama_client
 from app.config import settings
 from app.db import connect
-from app.devices import DevicesUnavailable, device_posture, list_devices
+from app.devices import DevicesUnavailable, device_posture, list_alerts, list_devices
 from app.explain import ExplainError, answer_questions, explain
-from app.reviews import (
-    ask_worried_steps,
-    delete_review,
-    list_reviews,
-    review_for_explanation,
-    save_review,
-)
+from app.reviews import delete_review, list_reviews, review_for_explanation, save_review
 from app.headwind_poller import start_in_background
 from app.ollama_client import OllamaError
 
@@ -56,6 +50,18 @@ def devices() -> list[dict]:
         return list_devices()
     except DevicesUnavailable as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/alerts")
+def alerts(device_id: str | None = None, severity: str | None = None, limit: int = 200) -> list[dict]:
+    """Stored Wazuh alerts, newest first; optional device, severity and limit filters."""
+    conn = connect(settings.database_path)
+    try:
+        return list_alerts(conn, device_id, severity, limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
 
 
 @app.get("/api/devices/{device_id}/posture")
@@ -119,7 +125,7 @@ def with_review(conn, result: dict) -> dict:
 
 @app.post("/api/explanations")
 def create_explanation(req: ExplainRequest) -> dict:
-    """Explain an alert or posture event in plain language (cached; Llama only when needed)."""
+    """Explain an alert or posture event (cached; Llama only when needed; fallback if it fails)."""
     device = device_for(req.deviceId)
     return run_explain(lambda conn: with_review(conn, explain(conn, llama(), device, req.itemId, req.refresh)))
 
@@ -138,10 +144,6 @@ class ReviewRequest(BaseModel):
     outcome: str  # hidden / watching / flagged
 
 
-class StepsRequest(BaseModel):
-    deviceId: str
-
-
 @app.get("/api/reviews")
 def get_reviews(device_id: str | None = None, outcome: str | None = None,
                 severity: str | None = None) -> list[dict]:
@@ -152,16 +154,9 @@ def get_reviews(device_id: str | None = None, outcome: str | None = None,
 
 @app.post("/api/reviews")
 def create_review(req: ReviewRequest) -> dict:
-    """Save the user's outcome after Llama's conclusion (for "flagged", Llama also writes steps)."""
+    """Save the user's outcome after Llama's conclusion ("flagged" shows fixed steps)."""
     device = device_for(req.deviceId)
-    return run_explain(lambda conn: save_review(conn, llama(), device, req.explanationId, req.outcome))
-
-
-@app.post("/api/reviews/{review_id}/steps")
-def retry_steps(review_id: int, req: StepsRequest) -> dict:
-    """Ask Llama again for the steps of a flagged alert."""
-    device = device_for(req.deviceId)
-    return run_explain(lambda conn: ask_worried_steps(conn, llama(), device, review_id))
+    return run_explain(lambda conn: save_review(conn, device, req.explanationId, req.outcome))
 
 
 @app.delete("/api/reviews/{review_id}", status_code=204)

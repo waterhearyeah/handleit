@@ -1,13 +1,15 @@
 // Llama explanations (POST /api/explanations, /answers) and the user's decisions (/api/reviews).
-// Everything in `explanation`, `conclusion` and `worriedSteps` is AI-written text:
-// show it as plain text only. See backend/api-contract.md.
+// whatHappened, whyItMatters, possibleReasons, questions and the conclusion are AI-written:
+// show them as plain text only. whatYouCanDo and worriedSteps are fixed lists from the backend.
+// See backend/api-contract.md.
 
 import type { Severity } from './devices'
 
 export type Answer = 'yes' | 'no' | 'not_sure'
 
 export interface Explanation {
-  id: number
+  /** null for a fallback (standard) explanation, which is not stored and cannot be answered. */
+  id: number | null
   deviceId: string
   itemId: string
   /** Counted by the backend, not by the AI. */
@@ -20,22 +22,29 @@ export interface Explanation {
     countLast7d: number
     countTotal: number
     countOtherDevices7d: number | null
+    alertTime: string
     firstSeen: string | null
     lastSeen: string | null
   }
+  /** From the rule level, never from the AI (same as facts.severity). */
+  severity: Severity
   explanation: {
-    summary: string
-    whyItRepeats: string
-    possibleReasons: string[]
-    harm: string
-    questions: string[]
-    nextSteps: string[]
+    whatHappened: string
+    whyItMatters: string
+    /** Fixed actions for the rule, shown word for word. */
+    whatYouCanDo: string[]
+    possibleReasons: string[] // empty for a fallback
+    questions: string[] // empty for a fallback
   }
   answers: Answer[] | null
-  conclusion: { summary: string; nextSteps: string[] } | null
+  conclusion: { summary: string } | null
   model: string
   createdAt: string
+  /** How long Llama took to write it (or to fail, for a fallback). */
+  generationMs: number | null
   cached: boolean
+  /** True when Llama was unavailable and a standard explanation is shown instead. */
+  fallback: boolean
   /** The user's decision for this pattern, if made. */
   review: Review | null
 }
@@ -65,10 +74,10 @@ export interface Review {
   itemId: string
   questions: string[]
   answers: Answer[] | null
-  conclusion: { summary: string; nextSteps: string[] } | null
+  conclusion: { summary: string } | null
+  whatYouCanDo: string[]
+  /** Flagged only: the fixed "I'm worried" steps. */
   worriedSteps: { steps: string[]; getHelp: string } | null
-  /** Only on save: why Llama could not write the steps for a flag (the flag is still saved). */
-  stepsError?: string | null
 }
 
 async function post<T>(url: string, body: unknown): Promise<T> {
@@ -94,14 +103,9 @@ export function sendAnswers(explanationId: number, deviceId: string, answers: An
   return post(`/api/explanations/${explanationId}/answers`, { deviceId, answers })
 }
 
-/** Save the user's outcome; for "flagged" Llama also writes steps (about a minute). */
+/** Save the user's outcome after Llama's conclusion. */
 export function saveReview(deviceId: string, explanationId: number, outcome: ReviewOutcome): Promise<Review> {
   return post('/api/reviews', { deviceId, explanationId, outcome })
-}
-
-/** Ask Llama again for a flagged review's steps. */
-export function retrySteps(reviewId: number, deviceId: string): Promise<Review> {
-  return post(`/api/reviews/${reviewId}/steps`, { deviceId })
 }
 
 /** Bring back: forget the decision so the alert is open again. */

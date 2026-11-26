@@ -50,7 +50,7 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
   }
 
   function submitAnswers() {
-    if (!data || answers.some((a) => a === null)) return
+    if (!data || data.id === null || answers.some((a) => a === null)) return
     setBusy('answers')
     setError(null)
     sendAnswers(data.id, deviceId, answers as Answer[])
@@ -77,6 +77,7 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
 
   const { facts, explanation, conclusion } = data
   const answered = data.answers !== null
+  const explanationId = data.id // null for a fallback, which cannot be answered or reviewed
 
   return (
     <div className="explain" aria-live="polite">
@@ -88,19 +89,23 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
         {' '}· last {shortDate(facts.lastSeen)}
       </p>
 
-      <h3>What this means</h3>
-      <p>{explanation.summary}</p>
+      <h3>What happened</h3>
+      <p>{explanation.whatHappened}</p>
 
-      <h3>Why it keeps showing</h3>
-      <p>{explanation.whyItRepeats}</p>
+      <h3>Why it matters</h3>
+      <p>{explanation.whyItMatters}</p>
 
-      <h3>Possible reasons</h3>
-      <ol>{explanation.possibleReasons.map((r, i) => <li key={i}>{r}</li>)}</ol>
+      <h3>What you can do</h3>
+      <ul>{explanation.whatYouCanDo.map((s, i) => <li key={i}>{s}</li>)}</ul>
 
-      <h3>How harmful could it be</h3>
-      <p>{explanation.harm}</p>
+      {explanation.possibleReasons.length > 0 && (
+        <>
+          <h3>Possible reasons</h3>
+          <ol>{explanation.possibleReasons.map((r, i) => <li key={i}>{r}</li>)}</ol>
+        </>
+      )}
 
-      <h3>Help narrow it down</h3>
+      {explanation.questions.length > 0 && <h3>Help narrow it down</h3>}
       <ul className="questions">
         {explanation.questions.map((q, i) => (
           <li key={i}>
@@ -123,7 +128,7 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
           </li>
         ))}
       </ul>
-      {!answered && (
+      {!answered && explanation.questions.length > 0 && (
         <button
           type="button"
           className="btn"
@@ -141,12 +146,10 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
         </>
       )}
 
-      <h3>What you can do</h3>
-      <ul>{(conclusion?.nextSteps ?? explanation.nextSteps).map((s, i) => <li key={i}>{s}</li>)}</ul>
-
-      {conclusion && (
+      {conclusion && explanationId !== null && (
         <ReviewChoice
-          data={data}
+          explanationId={explanationId}
+          review={data.review}
           deviceId={deviceId}
           onChange={(review) => {
             setData({ ...data, review })

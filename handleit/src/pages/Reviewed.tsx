@@ -165,12 +165,8 @@ function ReviewCard({ review: r, busy, onBringBack }: {
             </li>
           ))}
         </ul>
-        {r.conclusion && (
-          <>
-            <p>{r.conclusion.summary}</p>
-            <ul>{r.conclusion.nextSteps.map((s, i) => <li key={i}>{s}</li>)}</ul>
-          </>
-        )}
+        {r.conclusion && <p>{r.conclusion.summary}</p>}
+        <ul>{r.whatYouCanDo.map((s, i) => <li key={i}>{s}</li>)}</ul>
       </details>
 
       <div className="review-actions">

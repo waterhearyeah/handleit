@@ -13,8 +13,8 @@ from app.explain import ExplainError, answer_questions, explain
 from app.headwind_poller import poll_once
 from app.ingester import ingest_once
 from app.ollama_client import OllamaClient
+from app.recommendations import RECOMMENDATIONS, WORRIED_GET_HELP, WORRIED_STEPS
 from app.reviews import (
-    ask_worried_steps,
     delete_review,
     list_reviews,
     review_for_explanation,
@@ -26,16 +26,12 @@ LAPTOP = {"id": "agent-002", "name": "dino360ver", "kind": "laptop", "os": "Wind
 PHONE = {"id": "hw-realphone", "name": "samsung galaxy", "kind": "phone", "os": "Android 11"}
 
 EXPLANATION = {
-    "summary": "Registry values changed.",
-    "why_it_repeats": "Windows updates change many values.",
+    "what_happened": "Registry values changed.",
+    "why_it_matters": "Malware could change settings.",
     "possible_reasons": ["A Windows update", "A new program"],
-    "harm": "Malware could change settings.",
     "questions": ["Did Windows update today?"],
-    "next_steps": ["Check Windows Update."],
 }
-CONCLUSION = {"summary": "Most likely the update.", "next_steps": ["Nothing to do."]}
-WORRIED = {"steps": ["Run a full antivirus scan.", "Check installed programs."],
-           "get_help": "If the scan finds anything, ask a technician."}
+CONCLUSION = {"summary": "Most likely the update."}
 
 
 def wazuh_ts(moment: datetime) -> str:
@@ -106,7 +102,7 @@ def explained(conn, device: dict, item_id: str, *extra) -> dict:
 
 def hide(conn, alert_id: str, device: dict = LAPTOP) -> dict:
     e = explained(conn, device, alert_id)
-    return save_review(conn, e["llama"], device, e["id"], "hidden", now=NOW)
+    return save_review(conn, device, e["id"], "hidden", now=NOW)
 
 
 def visible_rules(conn, at: datetime) -> list[str]:
@@ -121,23 +117,23 @@ def test_outcome_needs_a_conclusion_first(conn, alerts):
     first = explain(conn, llama, LAPTOP, alert_id, now=NOW)
 
     with pytest.raises(ExplainError, match="get a conclusion"):
-        save_review(conn, llama, LAPTOP, first["id"], "hidden", now=NOW)
+        save_review(conn, LAPTOP, first["id"], "hidden", now=NOW)
 
 
 def test_unknown_outcome_or_other_device_is_rejected(conn, alerts):
     e = explained(conn, LAPTOP, alerts.add(NOW - timedelta(hours=1)))
 
     with pytest.raises(ExplainError, match="Outcome must be one of"):
-        save_review(conn, e["llama"], LAPTOP, e["id"], "ignore", now=NOW)
+        save_review(conn, LAPTOP, e["id"], "ignore", now=NOW)
     with pytest.raises(ExplainError, match="No explanation"):
-        save_review(conn, e["llama"], PHONE, e["id"], "hidden", now=NOW)
+        save_review(conn, PHONE, e["id"], "hidden", now=NOW)
 
 
 def test_changing_the_decision_keeps_the_review_id(conn, alerts):
     e = explained(conn, LAPTOP, alerts.add(NOW - timedelta(hours=1)))
 
-    first = save_review(conn, e["llama"], LAPTOP, e["id"], "hidden", now=NOW)
-    second = save_review(conn, e["llama"], LAPTOP, e["id"], "watching", now=NOW)
+    first = save_review(conn, LAPTOP, e["id"], "hidden", now=NOW)
+    second = save_review(conn, LAPTOP, e["id"], "watching", now=NOW)
 
     assert second["id"] == first["id"]
     assert second["outcome"] == second["status"] == "watching"
@@ -218,45 +214,29 @@ def test_watching_and_flagged_are_tagged_and_flagged_comes_first(conn, alerts):
     alerts.add(NOW - timedelta(hours=3), rule_id="3")
 
     e = explained(conn, LAPTOP, watched)
-    save_review(conn, e["llama"], LAPTOP, e["id"], "watching", now=NOW)
-    e = explained(conn, LAPTOP, flagged, WORRIED)
-    save_review(conn, e["llama"], LAPTOP, e["id"], "flagged", now=NOW)
+    save_review(conn, LAPTOP, e["id"], "watching", now=NOW)
+    e = explained(conn, LAPTOP, flagged)
+    save_review(conn, LAPTOP, e["id"], "flagged", now=NOW)
 
     tags = [(a["ruleId"], a["review"]) for a in split_alerts(conn, "002", NOW)[0]]
     assert tags == [("2", "flagged"), ("1", "watching"), ("3", None)]
 
 
-def test_flagging_asks_llama_for_steps_with_device_text_fenced(conn, alerts):
-    e = explained(conn, LAPTOP, alerts.add(NOW - timedelta(hours=1)), WORRIED)
+def test_flagging_shows_the_fixed_steps_without_asking_llama(conn, alerts):
+    e = explained(conn, LAPTOP, alerts.add(NOW - timedelta(hours=1)))
+    calls_before = len(e["fake"].requests)
 
-    review = save_review(conn, e["llama"], LAPTOP, e["id"], "flagged", now=NOW)
+    review = save_review(conn, LAPTOP, e["id"], "flagged", now=NOW)
 
-    assert review["worriedSteps"] == {"steps": WORRIED["steps"], "getHelp": WORRIED["get_help"]}
-    assert review["stepsError"] is None
+    assert review["worriedSteps"] == {"steps": WORRIED_STEPS, "getHelp": WORRIED_GET_HELP}
+    assert len(e["fake"].requests) == calls_before  # no Llama call
     assert review["severity"] == "low"  # still from the rule level
-    prompt = e["fake"].requests[-1]["messages"][1]["content"]
-    before, block = prompt.split("<data>", 1)
-    assert "Most likely the update." in block and "Most likely the update." not in before
 
 
-def test_flag_is_kept_when_llama_fails_and_steps_can_be_retried(conn, alerts):
-    e = explained(conn, LAPTOP, alerts.add(NOW - timedelta(hours=1)), httpx.ConnectError("down"))
-
-    review = save_review(conn, e["llama"], LAPTOP, e["id"], "flagged", now=NOW)
-
-    assert review["status"] == "flagged"
-    assert review["worriedSteps"] is None
-    assert "Cannot reach Ollama" in review["stepsError"]
-
-    retried = ask_worried_steps(conn, client(FakeOllama(WORRIED)), LAPTOP, review["id"], now=NOW)
-    assert retried["worriedSteps"]["steps"] == WORRIED["steps"]
-
-
-def test_steps_only_for_flagged_reviews(conn, alerts):
+def test_only_flagged_reviews_show_the_worried_steps(conn, alerts):
     review = hide(conn, alerts.add(NOW - timedelta(hours=1)))
 
-    with pytest.raises(ExplainError, match="only written for alerts you flagged"):
-        ask_worried_steps(conn, client(FakeOllama()), LAPTOP, review["id"], now=NOW)
+    assert review["worriedSteps"] is None
 
 
 # ---- The Reviewed page ----
@@ -268,7 +248,8 @@ def test_review_entry_has_what_the_page_needs(conn, alerts):
     assert review["source"] == "Wazuh" and review["ruleId"] == "752"
     assert review["description"] == "Rule 752" and review["severity"] == "low"
     assert review["questions"] == EXPLANATION["questions"] and review["answers"] == ["yes"]
-    assert review["conclusion"] == {"summary": "Most likely the update.", "nextSteps": ["Nothing to do."]}
+    assert review["conclusion"] == {"summary": "Most likely the update."}
+    assert review["whatYouCanDo"] == RECOMMENDATIONS["752"]  # fixed list, not the AI's
     assert review["reviewedAt"] == NOW.isoformat()
 
 
@@ -276,8 +257,8 @@ def test_list_filters_and_puts_flagged_first(conn, alerts):
     low = alerts.add(NOW - timedelta(hours=3), rule_id="1", level=3)
     medium = alerts.add(NOW - timedelta(hours=2), rule_id="2", level=8)
     hide(conn, low)
-    e = explained(conn, LAPTOP, medium, WORRIED)
-    save_review(conn, e["llama"], LAPTOP, e["id"], "flagged", now=NOW)
+    e = explained(conn, LAPTOP, medium)
+    save_review(conn, LAPTOP, e["id"], "flagged", now=NOW)
 
     assert [r["ruleId"] for r in list_reviews(conn, NOW)] == ["2", "1"]
     assert [r["ruleId"] for r in list_reviews(conn, NOW, outcome="hidden")] == ["1"]

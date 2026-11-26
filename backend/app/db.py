@@ -20,7 +20,16 @@ def connect(path: str | Path) -> sqlite3.Connection:
     for table, old_column, new_column in PLACEHOLDER_TABLES:
         _drop_placeholder(conn, table, old_column, new_column)
     conn.executescript(SCHEMA_FILE.read_text(encoding="utf-8"))
+    _add_column(conn, "explanations", "generation_ms", "INTEGER")
     return conn
+
+
+def _add_column(conn: sqlite3.Connection, table: str, column: str, kind: str) -> None:
+    """Add a column that a later schema version introduced, to a database made before it."""
+    columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        conn.commit()
 
 
 def _drop_placeholder(conn: sqlite3.Connection, table: str, old_column: str, new_column: str) -> None:
