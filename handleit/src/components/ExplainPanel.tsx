@@ -62,14 +62,16 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
   if (busy === 'explain') {
     return (
       <div className="explain" aria-live="polite">
-        <p className="muted">Asking Llama… {elapsed}s. On this laptop it usually takes under a minute.</p>
+        <p className="muted">
+          Explaining… this can take up to a minute. <span className="mono small">{elapsed}s</span>
+        </p>
       </div>
     )
   }
   if (!data) {
     return (
       <div className="explain" aria-live="polite">
-        <p className="muted">Could not get an explanation. {error}</p>
+        <p className="muted" role="alert">Could not get an explanation. {error}</p>
         <button type="button" className="btn" onClick={() => load(false)}>Try again</button>
       </div>
     )
@@ -82,12 +84,13 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
   return (
     <div className="explain" aria-live="polite">
       <p className="explain-facts mono small">
-        <span className={`sev sev-${facts.severity}`}>{facts.severity}</span>{' '}
+        <span className={`sev sev-${data.severity}`}>{data.severity}</span>{' '}
         {facts.source} rule {facts.ruleId}, level {facts.level} · seen {facts.countLast24h}× in 24 h,{' '}
         {facts.countLast7d}× in 7 days, {facts.countTotal}× in total
         {facts.countOtherDevices7d ? ` · ${facts.countOtherDevices7d}× on other devices this week` : ''}
         {' '}· last {shortDate(facts.lastSeen)}
       </p>
+      {data.fallback && <p className="fallback-note">AI unavailable, showing a standard explanation.</p>}
 
       <h3>What happened</h3>
       <p>{explanation.whatHappened}</p>
@@ -159,13 +162,23 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
       )}
 
       {error && <p className="muted">{error}</p>}
-      <p className="mono faint small note">
-        Written by {data.model} on {shortDate(data.createdAt)}. AI can be wrong; the severity comes from the
-        fixed rule, never from the AI.{' '}
-        <button type="button" className="linkish" disabled={busy !== null} onClick={() => load(true)}>
-          Ask again
-        </button>
-      </p>
+      {data.fallback ? (
+        // A fallback is not stored, so loading again asks Llama again.
+        <p className="mono faint small note">
+          Standard text from the rule; {data.model} did not answer.{' '}
+          <button type="button" className="linkish" disabled={busy !== null} onClick={() => load(false)}>
+            Try the AI again
+          </button>
+        </p>
+      ) : (
+        <p className="mono faint small note">
+          Written by {data.model} on {shortDate(data.createdAt)}. AI can be wrong; the severity comes from the
+          fixed rule, never from the AI.{' '}
+          <button type="button" className="linkish" disabled={busy !== null} onClick={() => load(true)}>
+            Ask again
+          </button>
+        </p>
+      )}
     </div>
   )
 }

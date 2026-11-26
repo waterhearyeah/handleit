@@ -349,6 +349,8 @@ td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--rule); vertical-a
 .explain p, .explain ol, .explain ul { margin: 0; }
 .explain ol, .explain ul { padding-left: 20px; }
 .explain-facts { color: var(--muted); margin-bottom: 4px !important; }
+.fallback-note { display: inline-block; margin: 6px 0 2px !important; padding: 3px 10px; border-radius: 4px;
+  background: var(--sev-med); color: var(--sev-med-ink); font-size: 13px; }
 .questions { list-style: none; padding: 0 !important; display: grid; gap: 10px; margin-bottom: 12px !important; }
 .questions li { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
 .choices { display: inline-flex; gap: 6px; }
