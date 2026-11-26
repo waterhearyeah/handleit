@@ -1,8 +1,10 @@
-"""Build the device list served by GET /api/devices, and each phone's posture.
+"""The device list served by GET /api/devices, and the slot tables behind it.
 
-Each device has the shape of the frontend's `Device` type (src/data/devices.ts).
-- Windows devices: identity from the Wazuh Server API, alerts from SQLite.
-- Android devices: identity from Headwind MDM, posture events from SQLite.
+Devices come from the active sources (app/sources): each adapter turns its
+tool's devices into the frontend's `Device` shape (src/data/devices.ts).
+This module merges them, and holds the helpers that read the slot tables:
+`alerts` for the host slot and `posture_events` for the mobile slot.
+
 A field no source provides is None (null in JSON); the UI shows "—".
 Alerts and posture events the user hid after review are left out of lists
 and counts (see app/reviews.py); `hiddenCount` says how many.
@@ -13,14 +15,10 @@ import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from app import headwind_client, wazuh_client
 from app.config import settings
 from app.db import connect
-from app.headwind_client import HeadwindClient, HeadwindError
-from app.posture import cap
 from app.reviews import device_reviews, review_tag
 from app.severity import severity_from_level
-from app.wazuh_client import Agent, WazuhClient, WazuhError
 
 log = logging.getLogger("handleit.devices")
 
@@ -28,96 +26,42 @@ ALERT_WINDOW = timedelta(hours=24)
 SEVERITIES = ("low", "medium", "high")
 MAX_ALERT_LIMIT = 1000
 POSTURE_EVENT_LIMIT = 50
-HEADWIND_ID_PREFIX = "hw-"
-# No source knows where a device sits on the map: slots are given in list order.
-WINDOWS_SLOTS = [(22, 25), (78, 25), (50, 14), (8, 50), (92, 50)]
-PHONE_SLOTS = [(22, 76), (78, 76), (8, 88), (92, 88)]
-
-_wazuh: WazuhClient | None = None  # clients are reused so their login tokens stay cached
-_headwind: HeadwindClient | None = None
-_mac_cache: dict[str, str] = {}  # agent id -> MAC; a MAC does not change
+HEADWIND_ID_PREFIX = "hw-"  # mobile-slot device ids (used by the posture route)
 
 
 class DevicesUnavailable(RuntimeError):
-    """Raised when neither Wazuh nor Headwind could be queried."""
+    """Raised when every active source failed."""
 
 
 def list_devices() -> list[dict]:
-    """Return Windows devices, then Android devices.
+    """Return the devices of every active source, in slot order (host, mobile, network).
 
-    If one source is down its devices are left out and the reason is logged;
-    only when both are down is DevicesUnavailable raised.
+    If a source is down its devices are left out and the reason is logged;
+    only when all of them are down is DevicesUnavailable raised.
     """
+    # Imported here: the adapters themselves import the helpers in this module.
+    from app.sources.base import SourceUnavailable
+    from app.sources.registry import active_sources
+
     now = datetime.now(timezone.utc)
+    sources = active_sources()
+    devices, errors = [], []
     conn = connect(settings.database_path)
-    errors = []
     try:
-        try:
-            windows = windows_devices(conn, now)
-        except WazuhError as exc:
-            log.warning("Wazuh devices left out: %s", exc)
-            windows, errors = [], errors + [f"Wazuh: {exc}"]
-        try:
-            phones = headwind_devices(conn, now)
-        except HeadwindError as exc:
-            log.warning("Headwind devices left out: %s", exc)
-            phones, errors = [], errors + [f"Headwind: {exc}"]
+        for source in sources:
+            try:
+                devices += source.devices(conn, now)
+            except SourceUnavailable as exc:
+                log.warning("%s devices left out: %s", source.title, exc)
+                errors.append(f"{source.title}: {exc}")
     finally:
         conn.close()
-    if len(errors) == 2:
+    if sources and len(errors) == len(sources):
         raise DevicesUnavailable(" / ".join(errors))
-    return windows + phones
-
-
-# ---- Windows (Wazuh) ----
-
-def windows_devices(conn: sqlite3.Connection, now: datetime) -> list[dict]:
-    """Return one device per Wazuh agent, with its last 24 hours of alerts."""
-    global _wazuh
-    if _wazuh is None:
-        _wazuh = wazuh_client.client_from_settings()
-    devices = []
-    for slot, agent in enumerate(_wazuh.get_agents()):
-        alerts, hidden = split_alerts(conn, agent.id, now)
-        devices.append(windows_device(agent, slot, _mac_for(_wazuh, agent), alerts, now, hidden))
     return devices
 
 
-def _mac_for(client: WazuhClient, agent: Agent) -> str:
-    """Look up an agent's MAC once and remember it; '' if the inventory lacks it."""
-    if agent.id not in _mac_cache:
-        try:
-            mac = client.get_mac(agent)
-        except WazuhError:
-            return ""  # inventory unavailable: the device still shows, without a MAC
-        if not mac:
-            return ""
-        _mac_cache[agent.id] = mac
-    return _mac_cache[agent.id]
-
-
-def windows_device(agent: Agent, slot: int, mac: str, alerts: list[dict], now: datetime,
-                   hidden: int = 0) -> dict:
-    """Turn one Wazuh agent and its open alerts into a frontend `Device`."""
-    x, y = WINDOWS_SLOTS[slot % len(WINDOWS_SLOTS)]
-    return {
-        "id": f"agent-{agent.id}",
-        "name": agent.name,
-        "kind": "laptop",  # Wazuh does not report the form factor
-        "os": agent.os_name,
-        "ip": agent.ip or None,
-        "mac": mac or None,
-        "status": "online" if agent.status == "active" else "offline",
-        "source": "Wazuh agent",
-        "agentId": agent.id,
-        "lastSeen": last_seen(agent.last_keep_alive, now),
-        "position": {"x": x, "y": y},
-        "alerts": alerts,
-        "alertCounts": alert_counts(alerts),
-        "hiddenCount": hidden,
-        "mock": False,
-    }
-
+# ---- Host slot table: alerts ----
 
 def split_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> tuple[list[dict], int]:
     """Return an agent's open alerts from the last 24 hours, and how many are hidden.
@@ -203,53 +147,7 @@ def list_alerts(conn: sqlite3.Connection, device_id: str | None = None, severity
     return alerts
 
 
-# ---- Android (Headwind) ----
-
-def headwind_devices(conn: sqlite3.Connection, now: datetime) -> list[dict]:
-    """Return one device per Headwind device, with posture event counts for 24 hours."""
-    global _headwind
-    if _headwind is None:
-        _headwind = headwind_client.client_from_settings()
-    phones = []
-    for slot, device in enumerate(_headwind.search_devices()):
-        number = device.get("number")
-        if isinstance(number, str) and number:
-            events, hidden = split_posture(conn, number, now, since=now - ALERT_WINDOW)
-            phones.append(headwind_device(device, slot, posture_severity_counts(events), now, hidden))
-    return phones
-
-
-def headwind_device(device: dict, slot: int, counts: dict[str, int], now: datetime,
-                    hidden: int = 0) -> dict:
-    """Turn one Headwind device into a frontend `Device`.
-
-    Headwind sends no LAN IP or MAC, so both are None. Its posture changes are
-    served by /api/devices/{id}/posture, so `alerts` stays empty.
-    """
-    x, y = PHONE_SLOTS[slot % len(PHONE_SLOTS)]
-    info = device.get("info") if isinstance(device.get("info"), dict) else {}
-    android = cap(device.get("androidVersion") or info.get("androidVersion"))
-    last_update = millis_to_datetime(device.get("lastUpdate"))
-    online = last_update is not None and (
-        now - last_update <= timedelta(minutes=settings.headwind_offline_minutes)
-    )
-    return {
-        "id": HEADWIND_ID_PREFIX + device["number"],
-        "name": cap(device.get("description")) or device["number"],
-        "kind": "phone",
-        "os": f"Android {android}" if android else None,
-        "ip": None,
-        "mac": None,
-        "status": "online" if online else "offline",
-        "source": "Headwind MDM",
-        "lastSeen": last_seen(last_update.isoformat() if last_update else "", now),
-        "position": {"x": x, "y": y},
-        "alerts": [],
-        "alertCounts": counts,
-        "hiddenCount": hidden,
-        "mock": False,
-    }
-
+# ---- Mobile slot table: posture_events ----
 
 def split_posture(conn: sqlite3.Connection, number: str, now: datetime,
                   since: datetime | None = None) -> tuple[list[dict], int]:

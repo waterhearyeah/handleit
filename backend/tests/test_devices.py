@@ -13,16 +13,17 @@ from app.devices import (
     DevicesUnavailable,
     alert_counts,
     device_posture,
-    headwind_device,
     last_seen,
     list_devices,
     posture_counts,
     recent_alerts,
-    windows_device,
 )
 from app.headwind_client import HeadwindError
 from app.headwind_poller import poll_once
 from app.ingester import ingest_once
+from app.sources import registry
+from app.sources.headwind import HeadwindSource, headwind_device
+from app.sources.wazuh import WazuhSource, windows_device
 from app.wazuh_client import Agent, WazuhClient, WazuhError
 
 NOW = datetime(2026, 11, 17, 12, 0, 0, tzinfo=timezone.utc)
@@ -161,6 +162,21 @@ class FakeHeadwind:
         return self.devices
 
 
+class DownWazuh:
+    """A Wazuh API that cannot be reached."""
+
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+    def get_agents(self):
+        raise WazuhError(self.message)
+
+
+def use_sources(monkeypatch, *sources) -> None:
+    """Make list_devices() use these adapters instead of the ones from .env."""
+    monkeypatch.setattr(registry, "_active", list(sources))
+
+
 @pytest.fixture
 def posture_db(tmp_path, monkeypatch):
     """A database where realphone has a baseline and then gained one app."""
@@ -199,9 +215,8 @@ def test_device_posture_is_none_for_other_devices(posture_db, device_id):
 
 
 def test_list_shows_phones_when_wazuh_is_down(posture_db, monkeypatch):
-    monkeypatch.setattr(devices_module, "windows_devices",
-                        lambda conn, now: (_ for _ in ()).throw(WazuhError("down")))
-    monkeypatch.setattr(devices_module, "_headwind", FakeHeadwind([headwind_raw()]))
+    use_sources(monkeypatch, WazuhSource(client=DownWazuh("down")),
+                HeadwindSource(client=FakeHeadwind([headwind_raw()])))
 
     ids = [d["id"] for d in list_devices()]
 
@@ -209,12 +224,17 @@ def test_list_shows_phones_when_wazuh_is_down(posture_db, monkeypatch):
 
 
 def test_list_fails_only_when_both_sources_are_down(posture_db, monkeypatch):
-    monkeypatch.setattr(devices_module, "windows_devices",
-                        lambda conn, now: (_ for _ in ()).throw(WazuhError("wazuh down")))
-    monkeypatch.setattr(devices_module, "_headwind", FakeHeadwind(HeadwindError("headwind down")))
+    use_sources(monkeypatch, WazuhSource(client=DownWazuh("wazuh down")),
+                HeadwindSource(client=FakeHeadwind(HeadwindError("headwind down"))))
 
     with pytest.raises(DevicesUnavailable, match="Wazuh: wazuh down / Headwind: headwind down"):
         list_devices()
+
+
+def test_list_is_empty_when_no_source_is_chosen(posture_db, monkeypatch):
+    use_sources(monkeypatch)
+
+    assert list_devices() == []
 
 
 def test_get_mac_picks_the_adapter_holding_the_agent_ip():

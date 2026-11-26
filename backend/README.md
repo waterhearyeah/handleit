@@ -1,7 +1,9 @@
 # handleit backend
 
-FastAPI service that feeds the React app in `../handleit`. It reads device
-information from the Wazuh Server API (manager only, port 55000).
+FastAPI service that feeds the React app in `../handleit`. It is a small
+framework: monitoring tools plug into three slots (host, mobile, network)
+through adapters, chosen in `.env`. Today the host slot uses Wazuh and the
+mobile slot uses Headwind MDM; see "Sources" below.
 
 ## Setup (once)
 
@@ -33,6 +35,37 @@ python -m app.ingester      # follows alerts.json into SQLite (Ctrl+C to stop)
 python -m app.ingester --once   # ingest what is there, then exit
 python -m pytest            # tests; no Wazuh needed, the network is mocked
 ```
+
+## Sources (pluggable tools)
+
+handleit has three slots, named by role rather than by product. Each slot is
+filled by one adapter in `app/sources/`, chosen in `.env`:
+
+| Slot | Role | `.env` | Default | Adapters today |
+|---|---|---|---|---|
+| host | Security on computers | `HOST_SOURCE` | `wazuh` | `wazuh` |
+| mobile | Management of phones | `MOBILE_SOURCE` | `headwind` | `headwind` |
+| network | What crosses the network (DNS) | `NETWORK_SOURCE` | `none` | none yet |
+
+`none` leaves a slot empty. An unknown name stops the API at start-up with
+the list of valid names.
+
+Every adapter follows the contract in `app/sources/base.py`: it lists its
+tool's devices in the frontend's `Device` shape, stores its tool's new events
+in the slot's table (`collect()`), and raises `SourceUnavailable` when the
+tool cannot be reached, so the other slots keep working. It is read-only, and
+every event it stores has a level 0-15 from fixed rules, never from the AI.
+The API calls `collect()` every `poll_seconds` for adapters that set it
+(`app/collector.py`); Wazuh alerts are collected by `python -m app.ingester`.
+
+To add a tool:
+
+1. Write an adapter class in `app/sources/<tool>.py` that follows
+   `app/sources/base.py` (copy `wazuh.py` or `headwind.py` as a start).
+2. Register it under its slot in `SOURCES` in `app/sources/registry.py`.
+3. Add it, with fake tool data, to `ADAPTERS` in `tests/test_sources.py`, and
+   make the contract tests pass.
+4. Set the slot's variable in `.env`, e.g. `NETWORK_SOURCE=<tool>`.
 
 ## Alerts
 
@@ -86,7 +119,8 @@ device id, public IP and GPS position with `<redacted>`.
 ### Posture events
 
 Headwind reports what a device looks like now, not what happened. The
-poller (`app/headwind_poller.py`) runs inside the API process and, every
+Headwind adapter's `collect()` (`app/headwind_poller.py`) runs inside the API
+process and, every
 `HEADWIND_POLL_SECONDS`, reduces each device to a snapshot (installed apps
 with versions, Android version, last sync time, online) and compares it with
 the previous snapshot stored in `headwind_snapshots`. Each difference becomes
@@ -121,7 +155,7 @@ Full types are in `api-contract.md`.
 | `POST /api/explanations` | Llama's explanation of an alert or posture event (see below) |
 | `GET`/`POST`/`DELETE /api/reviews` | The user's decisions after an explanation (see below) |
 
-`/api/devices` (`app/devices.py`) merges:
+`/api/devices` (`app/devices.py`) merges the devices of the active sources:
 
 - **Windows devices**, live: identity from the Wazuh Server API
   (`GET /agents`), MAC from the agent inventory (`/syscollector`), and the
@@ -131,8 +165,8 @@ Full types are in `api-contract.md`.
   `HEADWIND_OFFLINE_MINUTES`, and `alertCounts` from the last 24 hours of
   posture events. `ip` and `mac` are `null` because Headwind does not send them.
 
-If Wazuh or Headwind is down, its devices are left out and the reason is
-logged; the API answers `502` only when both are down.
+If a source is down, its devices are left out and the reason is logged; the
+API answers `502` only when every active source is down.
 
 No source says where a device sits on the map, so `position` is a fixed
 slot per device. Wazuh does not report the form factor, so every Windows

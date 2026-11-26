@@ -13,7 +13,8 @@ from app.db import connect
 from app.devices import DevicesUnavailable, device_posture, list_alerts, list_devices
 from app.explain import ExplainError, answer_questions, explain
 from app.reviews import delete_review, list_reviews, review_for_explanation, save_review
-from app.headwind_poller import start_in_background
+from app.collector import start_in_background
+from app.sources.registry import active_sources
 from app.ollama_client import OllamaError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -21,7 +22,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Run the Headwind poller for as long as the API is up."""
+    """Check the configured sources, then run their collectors for as long as the API is up."""
+    active_sources()  # an unknown HOST/MOBILE/NETWORK_SOURCE stops the API here, with the reason
     stop = start_in_background()
     yield
     stop.set()

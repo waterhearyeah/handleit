@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     wazuh_verify_ssl: bool = False  # the lab manager uses a self-signed certificate
     wazuh_alerts_path: str = ""
 
+    # Which tool fills each slot (app/sources/registry.py); "none" leaves a slot empty.
+    host_source: str = "wazuh"
+    mobile_source: str = "headwind"
+    network_source: str = "none"
+
     # Headwind MDM server (read-only). Plain HTTP in the lab.
     headwind_url: str = ""
     headwind_user: str = ""

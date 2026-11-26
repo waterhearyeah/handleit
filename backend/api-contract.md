@@ -10,12 +10,13 @@ source provides is `null`, never an invented value; the UI shows "—".
 
 ## `GET /api/devices`
 
-`200` → `Device[]`, in this order: Windows devices (Wazuh), Android devices
-(Headwind MDM).
+`200` → `Device[]` from the active sources, in slot order: host (Wazuh),
+mobile (Headwind MDM), network (none yet). The sources are chosen with
+`HOST_SOURCE`, `MOBILE_SOURCE` and `NETWORK_SOURCE` in `.env`.
 
-If Wazuh or Headwind is unreachable, that source's devices are left out and
-the reason is written to the server log. `502` with `{"detail": "..."}` only
-when both are unreachable.
+If a source is unreachable, its devices are left out and the reason is
+written to the server log. `502` with `{"detail": "..."}` only when every
+active source is unreachable. `[]` if every slot is set to `none`.
 
 ```ts
 interface Device {

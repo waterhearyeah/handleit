@@ -1,7 +1,7 @@
-"""Poll Headwind and store posture events.
+"""Poll Headwind and store posture events (used by the Headwind adapter's collect()).
 
-The FastAPI app starts this loop in a background thread (see app/main.py).
-It can also run on its own from the backend folder:
+The FastAPI app polls in the background (app/collector.py). It can also run on
+its own from the backend folder:
     python -m app.headwind_poller          keep polling
     python -m app.headwind_poller --once   poll once, then exit
 """
@@ -11,15 +11,10 @@ import logging
 import sqlite3
 import sys
 import threading
-from datetime import datetime, timezone
+from datetime import datetime
 
-from app.config import settings
-from app.db import connect
-from app.headwind_client import HeadwindClient, HeadwindError, client_from_settings
+from app.headwind_client import HeadwindClient
 from app.posture import diff, snapshot
-
-log = logging.getLogger("handleit.headwind")
-logging.getLogger("httpx").setLevel(logging.WARNING)  # no per-request lines
 
 
 def poll_once(conn: sqlite3.Connection, client: HeadwindClient, now: datetime,
@@ -56,39 +51,12 @@ def poll_once(conn: sqlite3.Connection, client: HeadwindClient, now: datetime,
     return total
 
 
-def run(stop: threading.Event, once: bool = False) -> None:
-    """Poll every HEADWIND_POLL_SECONDS until `stop` is set; errors are logged, not raised."""
-    try:
-        client = client_from_settings()
-    except HeadwindError as exc:
-        log.warning("Headwind poller not started: %s", exc)
-        return
-    conn = connect(settings.database_path)
-    try:
-        while not stop.is_set():
-            try:
-                count = poll_once(conn, client, datetime.now(timezone.utc),
-                                  settings.headwind_offline_minutes)
-                log.info("Headwind poll: %d new posture event(s)", count)
-            except HeadwindError as exc:
-                log.warning("Headwind poll failed: %s", exc)
-            if once:
-                return
-            stop.wait(settings.headwind_poll_seconds)
-    finally:
-        conn.close()
-
-
-def start_in_background() -> threading.Event:
-    """Start the poller in a daemon thread; set the returned event to stop it."""
-    stop = threading.Event()
-    threading.Thread(target=run, args=(stop,), name="headwind-poller", daemon=True).start()
-    return stop
-
-
 if __name__ == "__main__":
+    from app.collector import run
+    from app.sources.headwind import HeadwindSource
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     try:
-        run(threading.Event(), once="--once" in sys.argv)
+        run(HeadwindSource(), threading.Event(), once="--once" in sys.argv)
     except KeyboardInterrupt:
         pass
