@@ -18,6 +18,7 @@ from app.db import connect
 from app.sources.adguard import AdGuardSource
 from app.sources.base import SLOTS, Source
 from app.sources.headwind import HeadwindSource
+from app.sources.pihole import PiholeSource
 from app.sources.wazuh import WazuhSource
 
 NONE = "none"  # leave a slot empty
@@ -26,7 +27,7 @@ NONE = "none"  # leave a slot empty
 SOURCES: dict[str, dict[str, type]] = {
     "host": {"wazuh": WazuhSource},
     "mobile": {"headwind": HeadwindSource},
-    "network": {"adguard": AdGuardSource},
+    "network": {"adguard": AdGuardSource, "pihole": PiholeSource},
 }
 
 

@@ -11,7 +11,7 @@ source provides is `null`, never an invented value; the UI shows "—".
 ## `GET /api/devices`
 
 `200` → `Device[]` from the active sources, in slot order: host (Wazuh),
-mobile (Headwind MDM), network (AdGuard Home; DNS devices that share a name with a host or mobile device are left out). The sources are chosen with
+mobile (Headwind MDM), network (AdGuard Home or Pi-hole; DNS devices that share a name with a host or mobile device are left out). The sources are chosen with
 `HOST_SOURCE`, `MOBILE_SOURCE` and `NETWORK_SOURCE` in `.env`.
 
 If a source is unreachable, its devices are left out and the reason is
@@ -27,7 +27,7 @@ interface Device {
   ip: string | null          // null for Headwind: it does not report the LAN IP
   mac: string | null         // null for Headwind, and for Wazuh agents without inventory
   status: 'online' | 'offline'
-  source: 'Wazuh agent' | 'Headwind MDM' | 'DNS filter only'   // DNS filter only: from AdGuard Home
+  source: 'Wazuh agent' | 'Headwind MDM' | 'DNS filter only'   // DNS filter only: from AdGuard Home or Pi-hole
   agentId?: string           // Wazuh agent id; Windows devices only
   lastSeen: string           // "Now", "5 min ago", "3 h ago", "2 d ago" or "Never"
   position: { x: number; y: number }   // % of the map area; assigned by the backend

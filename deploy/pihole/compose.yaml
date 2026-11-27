@@ -1,0 +1,50 @@
+# Pi-hole for handleit's network slot, on its own Tailscale address.
+# The same layout as deploy/adguard: swap one for the other on the Customize page.
+#
+# The tailscale container joins your tailnet as a device called "pihole".
+# Pi-hole shares that container's network, so:
+# - it gets its own 100.x address: Windows' own use of port 53 is never touched;
+# - DNS queries arrive over Tailscale with each device's real address, so
+#   Pi-hole can tell your devices apart (Docker Desktop's port forwarding cannot);
+# - no ports are opened on the Windows host at all.
+#
+# Start:  docker compose up -d      (in this folder, after creating .env)
+# Stop:   docker compose down       (devices using it for DNS lose DNS while it is down)
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}          # from .env, never committed; only needed for the first start
+      - TS_HOSTNAME=pihole                # the device name shown in your tailnet
+      - TS_STATE_DIR=/var/lib/tailscale   # keeps the login, so the 100.x address stays the same
+      - TS_USERSPACE=false                # real network device, so Pi-hole sees real client addresses
+      - TS_ACCEPT_DNS=false               # this device must not send its own DNS to itself
+    volumes:
+      - ./tailscale-state:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    restart: unless-stopped
+
+  pihole:
+    image: pihole/pihole:latest
+    network_mode: service:tailscale      # share the tailscale container's network and 100.x address
+    environment:
+      TZ: ${TZ:-UTC}
+      # From .env, never committed. Required: a blank password would turn Pi-hole's login off.
+      FTLCONF_webserver_api_password: ${PIHOLE_PASSWORD:?set PIHOLE_PASSWORD in deploy/pihole/.env}
+      FTLCONF_dns_listeningMode: all       # answer queries arriving on the Tailscale interface
+      FTLCONF_dns_upstreams: '9.9.9.9;1.1.1.1'   # Quad9, then Cloudflare
+    volumes:
+      # A Docker volume rather than a Windows folder: Pi-hole keeps SQLite databases
+      # here, and SQLite file locking is unreliable on Windows-mounted folders.
+      - pihole-etc:/etc/pihole
+    depends_on:
+      - tailscale
+    restart: unless-stopped
+
+volumes:
+  pihole-etc:

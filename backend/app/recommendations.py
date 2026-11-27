@@ -77,16 +77,18 @@ _PHONE_ONLINE = ["The phone is reporting again. No action is needed."]
 # ---- Network (DNS rules, see app/dns.py) ----
 
 _DNS_THREAT_BLOCKED = [
-    "AdGuard stopped this device from reaching a site on a malware or phishing list, so the site was not reached.",
+    "Your DNS filter stopped this device from reaching a site on a malware or phishing list, so the site was "
+    "not reached.",
     "If nobody at home tried to open it, run a full virus scan on this device.",
     "Look for apps or browser extensions you do not recognise and remove them.",
 ]
 _DNS_RISKY_BLOCKED = [
     "The site was blocked because sites like it are often misused, not because it is known to be harmful.",
-    "If you need it, ask someone technical whether it is safe before allowing it in AdGuard.",
+    "If you need it, ask someone technical whether it is safe before allowing it in your DNS filter.",
 ]
 _DNS_BYPASS = [
-    "Some browsers and apps try to use their own private DNS; AdGuard blocked it so monitoring keeps working.",
+    "Some browsers and apps try to use their own private DNS; your DNS filter blocked it so monitoring "
+    "keeps working.",
     "If it keeps happening, look for VPN or proxy apps you do not recognise on this device.",
 ]
 _DNS_NEW_DEVICE = [

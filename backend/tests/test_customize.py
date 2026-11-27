@@ -105,7 +105,7 @@ def test_saved_choice_overrides_env(monkeypatch):
 
 
 @pytest.mark.parametrize("slot, name, message", [
-    ("network", "pihole", "pihole has no adapter yet"),
+    ("network", "technitium", "technitium has no adapter yet"),
     ("host", "crowdstrike", "crowdstrike has no adapter yet"),
     ("garden", "none", "There is no 'garden' slot"),
 ])
@@ -130,7 +130,7 @@ def test_overview_shows_status_options_and_current_tool(monkeypatch):
     wazuh = host["options"][0]
     assert wazuh["supported"] is True and wazuh["licence"] == OPEN_SOURCE
     assert {e["name"]: e["set"] for e in wazuh["env"]}["WAZUH_ALERTS_PATH"] is False
-    assert next(o for o in network["options"] if o["name"] == "pihole")["supported"] is False
+    assert next(o for o in network["options"] if o["name"] == "technitium")["supported"] is False
 
 
 def test_overview_never_contains_setting_values(monkeypatch):
@@ -235,7 +235,7 @@ def test_choosing_a_supported_tool_switches_and_restarts_collectors(api):
 def test_choosing_an_unsupported_tool_is_refused(api):
     client, restarts = api
 
-    response = client.put("/api/sources/network", json={"name": "pihole"})
+    response = client.put("/api/sources/network", json={"name": "technitium"})
 
     assert response.status_code == 400 and "no adapter yet" in response.json()["detail"]
     assert restarts == []

@@ -1,6 +1,6 @@
 // Devices come from the FastAPI backend: GET /api/devices (see useDevices.ts).
 // Each slot's tool (chosen on the Customize page) supplies devices: Windows from Wazuh,
-// Android from Headwind MDM, and devices seen only by DNS from AdGuard Home.
+// Android from Headwind MDM, and devices seen only by DNS from AdGuard Home or Pi-hole.
 // Placeholder devices are flagged with `mock: true`.
 // The shapes match backend/api-contract.md. A field no source provides is null.
 

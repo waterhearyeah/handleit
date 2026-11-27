@@ -1,0 +1,533 @@
+{
+  "queries_first_20": [
+    {
+      "id": 34,
+      "time": 1795779101.0061648,
+      "type": "TXT",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-1>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 2.1219253540039062e-05
+      },
+      "client": {
+        "ip": "<address-1>",
+        "name": "<domain-2>"
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 33,
+      "time": 1795779100.2615943,
+      "type": "TXT",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-1>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 2.4080276489257812e-05
+      },
+      "client": {
+        "ip": "<address-1>",
+        "name": "<domain-2>"
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 32,
+      "time": 1795779083.40736,
+      "type": "TXT",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-1>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 0.00027370452880859375
+      },
+      "client": {
+        "ip": "<address-1>",
+        "name": "<domain-2>"
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 31,
+      "time": 1795779033.647839,
+      "type": "TXT",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-1>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 9.1552734375e-05
+      },
+      "client": {
+        "ip": "<address-1>",
+        "name": "<domain-2>"
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 30,
+      "time": 1795779019.9627376,
+      "type": "TXT",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-1>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 0.000133514404296875
+      },
+      "client": {
+        "ip": "<address-1>",
+        "name": "<domain-2>"
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 29,
+      "time": 1795779011.6578918,
+      "type": "AAAA",
+      "status": "FORWARDED",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-3>",
+      "upstream": "<address-2>",
+      "reply": {
+        "type": "IP",
+        "time": 0.00999331474304199
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 28,
+      "time": 1795779011.6425688,
+      "type": "A",
+      "status": "FORWARDED",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-3>",
+      "upstream": "<address-2>",
+      "reply": {
+        "type": "IP",
+        "time": 0.010497331619262695
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 27,
+      "time": 1795779011.6401238,
+      "type": "PTR",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-4>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 1.430511474609375e-05
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 26,
+      "time": 1795779011.588052,
+      "type": "AAAA",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-5>",
+      "upstream": null,
+      "reply": {
+        "type": "NODATA",
+        "time": 6.67572021484375e-06
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 25,
+      "time": 1795779011.5864747,
+      "type": "A",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-5>",
+      "upstream": null,
+      "reply": {
+        "type": "NODATA",
+        "time": 1.3589859008789062e-05
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 24,
+      "time": 1795779011.5731835,
+      "type": "AAAA",
+      "status": "FORWARDED",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-5>",
+      "upstream": "<address-2>",
+      "reply": {
+        "type": "NODATA",
+        "time": 0.01063990592956543
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 23,
+      "time": 1795779011.5586135,
+      "type": "A",
+      "status": "FORWARDED",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-5>",
+      "upstream": "<address-2>",
+      "reply": {
+        "type": "NODATA",
+        "time": 0.012221574783325195
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 22,
+      "time": 1795779011.5559669,
+      "type": "PTR",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-4>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 1.5735626220703125e-05
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 21,
+      "time": 1795779011.516179,
+      "type": "AAAA",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-6>",
+      "upstream": null,
+      "reply": {
+        "type": "NODATA",
+        "time": 8.58306884765625e-06
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 20,
+      "time": 1795779011.513115,
+      "type": "A",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-6>",
+      "upstream": null,
+      "reply": {
+        "type": "NODATA",
+        "time": 1.2636184692382812e-05
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 19,
+      "time": 1795779011.4994535,
+      "type": "AAAA",
+      "status": "FORWARDED",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-6>",
+      "upstream": "<address-2>",
+      "reply": {
+        "type": "NODATA",
+        "time": 0.011198759078979492
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 18,
+      "time": 1795779011.4844956,
+      "type": "A",
+      "status": "FORWARDED",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-6>",
+      "upstream": "<address-2>",
+      "reply": {
+        "type": "NODATA",
+        "time": 0.012752056121826172
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 17,
+      "time": 1795779011.4821177,
+      "type": "PTR",
+      "status": "CACHE",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-4>",
+      "upstream": null,
+      "reply": {
+        "type": "RRNAME",
+        "time": 1.621246337890625e-05
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": null,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 16,
+      "time": 1795779011.4242141,
+      "type": "AAAA",
+      "status": "GRAVITY",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-7>",
+      "upstream": null,
+      "reply": {
+        "type": "IP",
+        "time": 0.00022864341735839844
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": -3,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    },
+    {
+      "id": 15,
+      "time": 1795779011.42168,
+      "type": "A",
+      "status": "GRAVITY",
+      "dnssec": "UNKNOWN",
+      "domain": "<domain-7>",
+      "upstream": null,
+      "reply": {
+        "type": "IP",
+        "time": 0.00020599365234375
+      },
+      "client": {
+        "ip": "<address-3>",
+        "name": null
+      },
+      "list_id": -3,
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "cname": null
+    }
+  ],
+  "paging": {
+    "cursor": 34,
+    "recordsTotal": 35,
+    "recordsFiltered": 35
+  },
+  "clients": [
+    {
+      "client": "<address-3>",
+      "name": "",
+      "comment": "<domain-8>",
+      "groups": [
+        0
+      ],
+      "id": 1,
+      "date_added": 1795778598,
+      "date_modified": 1795778598
+    },
+    {
+      "client": "<address-4>",
+      "name": "",
+      "comment": "<domain-9>",
+      "groups": [
+        0
+      ],
+      "id": 2,
+      "date_added": 1795778621,
+      "date_modified": 1795778621
+    },
+    {
+      "client": "<address-5>",
+      "name": "",
+      "comment": "<domain-10>",
+      "groups": [
+        0
+      ],
+      "id": 3,
+      "date_added": 1795778638,
+      "date_modified": 1795778638
+    },
+    {
+      "client": "<address-6>",
+      "name": "",
+      "comment": "<domain-11>",
+      "groups": [
+        0
+      ],
+      "id": 4,
+      "date_added": 1795778678,
+      "date_modified": 1795778678
+    }
+  ],
+  "lists": [
+    {
+      "id": 1,
+      "type": "block",
+      "address": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+      "enabled": true,
+      "number": 81677,
+      "status": 2
+    },
+    {
+      "id": 3,
+      "type": "block",
+      "address": "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt",
+      "enabled": true,
+      "number": 2165,
+      "status": 1
+    }
+  ]
+}

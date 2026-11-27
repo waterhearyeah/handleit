@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     adguard_password: SecretStr = SecretStr("")
     adguard_poll_seconds: int = 60
 
+    # Pi-hole v6, the other network-slot tool (read-only). It has one password and no user name.
+    pihole_url: str = ""
+    pihole_password: SecretStr = SecretStr("")
+    pihole_poll_seconds: int = 60
+
     # Local Llama through Ollama, used only to explain alerts in plain language.
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2:3b"

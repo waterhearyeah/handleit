@@ -15,8 +15,10 @@ from app.headwind_client import HeadwindError
 from app.sources import registry
 from app.sources.base import SLOTS, SourceUnavailable
 from app.adguard_client import AdGuardError
+from app.pihole_client import PiholeError
 from app.sources.adguard import AdGuardSource
 from app.sources.headwind import HeadwindSource
+from app.sources.pihole import PiholeSource
 from app.sources.wazuh import WazuhSource
 from app.wazuh_client import Agent, WazuhError
 
@@ -96,7 +98,37 @@ def adguard(tmp_path, error=None):
     return AdGuardSource(client=FakeAdGuard(error))
 
 
-ADAPTERS = {"wazuh": wazuh, "headwind": headwind, "adguard": adguard}
+class FakePihole:
+    """Plays Pi-hole: one client with a comment and one query, or an error at login."""
+
+    def __init__(self, error: str | None = None) -> None:
+        self.error = error
+
+    def __enter__(self):
+        if self.error:
+            raise PiholeError(self.error)
+        return self
+
+    def __exit__(self, *exc_info):
+        pass
+
+    def clients(self):
+        return {"clients": [{"client": "100.64.0.2", "comment": "samsung galaxy"}]}
+
+    def lists(self):
+        return {"lists": [{"id": 1, "type": "block", "address": "https://example.test/StevenBlack/hosts"}]}
+
+    def queries(self, since=None, length=500, start=0, cursor=None):
+        query = {"id": 1, "time": NOW.timestamp() - 3600, "domain": "example.test", "status": "FORWARDED",
+                 "client": {"ip": "100.64.0.2", "name": None}, "reply": {"type": "IP"}, "list_id": None}
+        return {"queries": [] if start else [query], "cursor": 1}
+
+
+def pihole(tmp_path, error=None):
+    return PiholeSource(client=FakePihole(error))
+
+
+ADAPTERS = {"wazuh": wazuh, "headwind": headwind, "adguard": adguard, "pihole": pihole}
 
 
 @pytest.fixture(params=sorted(ADAPTERS))
@@ -161,13 +193,16 @@ def test_unreachable_tool_raises_source_unavailable(make, conn):
 # ---- The registry ----
 
 def test_every_registered_adapter_matches_its_slot_and_name():
-    prefixes = []
+    prefixes = {}  # slot -> the id prefixes of its adapters
     for slot, adapters in registry.SOURCES.items():
         assert slot in SLOTS
         for name, adapter in adapters.items():
             assert adapter.slot == slot and adapter.name == name
-            prefixes.append(adapter.id_prefix)
-    assert len(prefixes) == len(set(prefixes)), "device id prefixes must not clash"
+            prefixes.setdefault(slot, set()).add(adapter.id_prefix)
+    every = [p for slot_prefixes in prefixes.values() for p in slot_prefixes]
+    assert len(every) == len(set(every)), "two slots must never share a device id prefix"
+    # The network tools share one prefix on purpose: a DNS device keeps its id when the tool is swapped.
+    assert prefixes["network"] == {"dns-"}
 
 
 def choose(monkeypatch, host: str, mobile: str, network: str) -> list:

@@ -1,16 +1,18 @@
 """Tests for DNS events (app/dns.py), the AdGuard adapter and the AdGuard client."""
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
-from app.adguard_client import AdGuardClient, AdGuardError, Redactor
+from app.adguard_client import AdGuardClient, AdGuardError
 from app.db import connect
-from app.dns import FAILURE_THRESHOLD, RULES, block_category, list_category, time_key
+from app.dns import FAILURE_THRESHOLD, RULES, Query, list_category, process
+from app.redact import Redactor
 from app.sources import registry
-from app.sources.adguard import AdGuardSource
+from app.sources.adguard import AdGuardSource, block_category, time_key
 from app.sources.base import SourceUnavailable
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
@@ -77,6 +79,38 @@ def test_time_key_orders_times_with_different_decimals():
 def test_every_rule_level_is_valid():
     for rule_id, level, template in RULES.values():
         assert rule_id.startswith("1002") and 0 <= level <= 15 and template
+
+
+@pytest.mark.parametrize("address, category", [  # Pi-hole names its lists by address
+    ("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "ads"),
+    ("https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt", "threat"),
+    ("https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/tif.txt", "threat"),
+    ("https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/doh-vpn-proxy-bypass.txt", "bypass"),
+])
+def test_blocklist_addresses_are_sorted_too(address, category):
+    assert list_category(address) == category
+
+
+def query(minutes: float, **changes) -> Query:
+    base = Query(when=NOW + timedelta(minutes=minutes), client=PHONE, name="samsung galaxy",
+                 domain="example.test", blocked=None, failed=False)
+    return replace(base, **changes)
+
+
+def test_rules_work_on_queries_from_any_dns_tool(tmp_path):
+    """app/dns.py only sees Query objects, so every DNS tool gets the same events."""
+    conn = connect(tmp_path / "test.db")
+    with conn:
+        process(conn, [query(0)], baseline=True)
+    with conn:
+        count = process(conn, [query(1, blocked="threat", domain="bad.test"), query(2, blocked="ads"),
+                               query(3, blocked="threat", domain="bad.test"), query(4, client=GUEST, name=None)],
+                        baseline=False)
+
+    assert count == 2  # the second lookup of bad.test is merged; ads raise nothing
+    rows = [(r["client_address"], r["event_type"], json.loads(r["details_json"])["count"])
+            for r in conn.execute("SELECT * FROM dns_events ORDER BY id")]
+    assert rows == [(PHONE, "dns_blocked_threat", 2), (GUEST, "dns_new_client", 1)]
 
 
 # ---- The adapter, with a fake AdGuard ----

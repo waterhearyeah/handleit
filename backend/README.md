@@ -45,7 +45,7 @@ filled by one adapter in `app/sources/`, chosen in `.env`:
 |---|---|---|---|---|
 | host | Security on computers | `HOST_SOURCE` | `wazuh` | `wazuh` |
 | mobile | Management of phones | `MOBILE_SOURCE` | `headwind` | `headwind` |
-| network | What crosses the network (DNS) | `NETWORK_SOURCE` | `none` | `adguard` |
+| network | What crosses the network (DNS) | `NETWORK_SOURCE` | `none` | `adguard`, `pihole` |
 
 `none` leaves a slot empty. An unknown name stops the API at start-up with
 the list of valid names. A choice made on the **Customize** page (see below)
@@ -141,12 +141,40 @@ python -m app.adguard_client --save-sample   # writes samples/adguard_querylog.j
 The sample replaces every address, domain, rule and provider detail, because
 a query log is browsing history.
 
-### DNS events
+## Pi-hole (DNS, network slot)
 
-Every `ADGUARD_POLL_SECONDS`, the adapter (`app/sources/adguard.py`) reads the
-query log back to where it stopped and turns it into events (`app/dns.py`).
-Only events and the device list are stored in SQLite, never the full log.
-The first poll is a baseline and raises no events.
+Pi-hole v6 is the second network tool, to show that a slot's tool can be
+swapped. It runs the same way as AdGuard (`../deploy/pihole`, with its own
+setup steps). Choose it with `NETWORK_SOURCE=pihole` or on the Customize page,
+and set in `.env`:
+
+| Variable | Meaning |
+|---|---|
+| `PIHOLE_URL` | Pi-hole's address, e.g. `http://<pihole 100.x>` (the `/admin` page address also works) |
+| `PIHOLE_PASSWORD` | Pi-hole's admin password (used read-only) |
+| `PIHOLE_POLL_SECONDS` | How often the query log is read (default 60) |
+
+```powershell
+python -m app.pihole_client                 # named clients, recent queries per device and status
+python -m app.pihole_client --save-sample   # writes samples/pihole_queries.json, redacted
+```
+
+The client logs in (`POST /api/auth`), makes only GET requests, and logs out
+(`DELETE /api/auth`) after every poll, because Pi-hole allows only a few
+sessions at once. Device names are the **comments** of Pi-hole's clients
+(Group Management > Clients). Pi-hole's own lookups (from `127.0.0.1`) are
+ignored. Pi-hole's reasons map onto the same events: a blocklist match
+(`GRAVITY`) is sorted by the list's address; the user's own deny rules and
+blocks by the upstream DNS server count as risky; `SPECIAL_DOMAIN` (Firefox
+checking on every start whether it may use its own DNS) is not an event.
+
+## DNS events (AdGuard or Pi-hole)
+
+Every poll, the network adapter reads its tool's query log back to where it
+stopped and translates each lookup into one shared shape (`Query` in
+`app/dns.py`). The rules in `app/dns.py` turn those into events, the same for
+every DNS tool. Only events and the device list are stored in SQLite, never
+the full log. The first poll is a baseline and raises no events.
 
 | Event | rule_id | level | Severity | When |
 |---|---|---|---|---|
@@ -156,18 +184,22 @@ The first poll is a baseline and raises no events.
 | dns_new_client | 100201 | 7 | medium | An address the DNS server has not seen before |
 | dns_many_failures | 100220 | 7 | medium | 100 or more lookups of names that do not exist from one device within an hour |
 
-Which blocklist stopped a lookup is decided by keywords in the list's name
-(`LIST_CATEGORIES`); ad and tracker blocks are not events. The same device,
+Which blocklist stopped a lookup is decided by keywords in the list's name or
+address (`LIST_CATEGORIES`); ad and tracker blocks are not events. The same device,
 site and event within an hour is one event with a count. Domain names are
 untrusted text: capped at 200 characters and stored as data only.
 
-Devices: AdGuard's named clients, plus any other address that asked
-something in the last 24 hours. **Name your AdGuard clients exactly as
-handleit shows the devices**: a DNS device with the same name as a Wazuh or
-Headwind device is the same device. It is not listed twice; instead that
+Devices: the DNS tool's named clients (AdGuard's client names, Pi-hole's
+client comments), plus any other address that asked something in the last 24
+hours (`app/sources/network.py`). **Name your DNS clients exactly as handleit
+shows the devices**: a DNS device with the same name as a Wazuh or Headwind
+device is the same device. It is not listed twice; instead that
 device's map counts include its DNS events, and its page gets a **Network
 (DNS)** section. A device known only to DNS (a guest's phone, a TV) shows as
 `source: "DNS filter only"`, `kind: "unknown"`, with a generic device icon.
+
+A DNS device's id is `dns-<address>` whichever tool is used, so its reviews
+and explanations carry over when the tool is swapped on the Customize page.
 
 On a device page, the **Network (DNS)** section lists the device's DNS events.
 Each has **Explain** (Llama, with fixed actions per DNS rule in
@@ -376,10 +408,14 @@ stored, so it only works while `python -m app.ingester` runs.
   as data, but a small model can still be swayed by it. Because the AI cannot
   change severity or trigger any action, the worst case is a misleading
   explanation.
-- **DNS stops if AdGuard stops.** With Tailscale's "Override local DNS" on,
-  tailnet devices cannot open websites while the AdGuard containers are down.
-- **DNS devices are matched by name.** An AdGuard client must have exactly the
-  same name as the device in handleit, or the device appears twice.
+- **DNS stops if the DNS server stops.** With Tailscale's "Override local
+  DNS" on, tailnet devices cannot open websites while the chosen DNS server's
+  containers are down.
+- **Swapping the DNS tool in handleit does not move your devices' DNS.**
+  Also point Tailscale's nameserver at the new tool, or it sees no lookups.
+- **DNS devices are matched by name.** A DNS client (AdGuard client name,
+  Pi-hole client comment) must have exactly the same name as the device in
+  handleit, or the device appears twice.
 - **DNS sees names, not content.** It shows which sites a device looked up,
   not what it did there; a device using its own encrypted DNS (DoH) bypasses
   it, which is why bypass attempts are recorded.

@@ -164,11 +164,17 @@ CATALOG: tuple[Tool, ...] = (
         "A popular DNS server for home networks that blocks unwanted sites, with a query log.",
         "https://docs.pi-hole.net/",
         (
-            "Run Pi-hole with its official Docker image or installer on a computer where port 53 is free "
-            "(not the lab laptop, where Windows uses port 53).",
-            "Open its web interface and add malware and phishing blocklists.",
-            "Point your devices at it: in your router, on each device, or in Tailscale's DNS settings.",
+            "Create a Tailscale auth key and choose an admin password, then start Pi-hole with handleit's "
+            "Docker setup in deploy/pihole: it runs on its own Tailscale address, so Windows' use of port 53 "
+            "is not a problem.",
+            "Open its admin page, add a malware blocklist (e.g. the URLhaus list in deploy/pihole/README.md) "
+            "and update Gravity.",
+            "Under Group Management > Clients, add each of your devices by its Tailscale address, with its "
+            "name exactly as handleit shows it as the comment.",
+            "In Tailscale's DNS settings, add Pi-hole's address as a nameserver and turn on Override local DNS.",
+            "In backend/.env, set Pi-hole's address and admin password.",
         ),
+        ("PIHOLE_URL", "PIHOLE_PASSWORD"),
     ),
     Tool(
         "technitium", "network", "Technitium DNS Server", OPEN_SOURCE, "GPL-3.0, free",
