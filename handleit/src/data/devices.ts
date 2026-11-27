@@ -1,9 +1,11 @@
 // Devices come from the FastAPI backend: GET /api/devices (see useDevices.ts).
-// Windows devices are live from Wazuh, Android devices from Headwind MDM.
+// Each slot's tool (chosen on the Customize page) supplies devices: Windows from Wazuh,
+// Android from Headwind MDM, and devices seen only by DNS from AdGuard Home.
 // Placeholder devices are flagged with `mock: true`.
 // The shapes match backend/api-contract.md. A field no source provides is null.
 
-export type DeviceKind = 'laptop' | 'phone'
+/** unknown: a device seen only by DNS, which does not say what kind of device it is. */
+export type DeviceKind = 'laptop' | 'phone' | 'unknown'
 export type DeviceStatus = 'online' | 'offline'
 export type MonitorSource = 'Wazuh agent' | 'Headwind MDM' | 'DNS filter only'
 
@@ -34,11 +36,39 @@ export interface Device {
   position: { x: number; y: number }
   /** Open Wazuh alerts from the last 24 hours, flagged first then newest; empty for Headwind devices. */
   alerts: SecurityAlert[]
-  /** Last 24 hours, open items only, per severity: Wazuh alerts, or posture events for Headwind devices. */
+  /** Last 24 hours, open items only, per severity: Wazuh alerts or posture events, plus the device's DNS events. */
   alertCounts: { low: number; medium: number; high: number }
   /** True while the device is placeholder data rather than a live source. */
   mock: boolean
   /** Items from the last 24 hours the user hid after review; not in `alerts` or `alertCounts`. */
+  hiddenCount: number
+  /** Id of this device's DNS activity (GET /api/devices/{networkId}/network), or null if there is none. */
+  networkId: string | null
+}
+
+/** One DNS event, e.g. a blocked dangerous site. */
+export interface NetworkEvent {
+  id: number
+  time: string // HH:mm, local
+  timestamp: string
+  eventType: string
+  ruleId: string
+  level: number // fixed per event type in the backend, never from the AI
+  severity: Severity
+  /** Fixed template, but may contain a domain name: untrusted text. */
+  summary: string
+  /** How many times it happened within the hour. */
+  count: number
+  review: ReviewTag
+}
+
+/** A device's DNS activity from GET /api/devices/{networkId}/network. */
+export interface DeviceNetwork {
+  name: string | null
+  addresses: string[]
+  firstSeen: string | null
+  lastSeen: string | null
+  events: NetworkEvent[]
   hiddenCount: number
 }
 

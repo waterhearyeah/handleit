@@ -30,7 +30,7 @@ SLOTS = ("host", "mobile", "network")
 MAP_POSITIONS = {
     "host": [(22, 25), (78, 25), (50, 14), (8, 50), (92, 50)],
     "mobile": [(22, 76), (78, 76), (8, 88), (92, 88)],
-    "network": [(50, 88), (8, 25), (92, 25), (8, 76), (92, 76)],
+    "network": [(92, 50), (8, 50), (50, 14), (8, 90), (92, 90)],  # sides first: clear of the house label
 }
 
 

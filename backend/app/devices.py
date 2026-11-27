@@ -37,9 +37,12 @@ def list_devices() -> list[dict]:
     """Return the devices of every active source, in slot order (host, mobile, network).
 
     If a source is down its devices are left out and the reason is logged;
-    only when all of them are down is DevicesUnavailable raised. A network
-    (DNS) device with the same name as a host or mobile device is the same
-    device, so it is not listed twice.
+    only when all of them are down is DevicesUnavailable raised.
+
+    A network (DNS) device with the same name as a host or mobile device is
+    the same device: it is not listed twice; instead that device gets its DNS
+    events counted and `networkId` pointing at them. Devices seen only by DNS
+    have `networkId` set to their own id; devices without DNS data, None.
     """
     # Imported here: the adapters themselves import the helpers in this module.
     from app.sources.base import SourceUnavailable
@@ -48,7 +51,7 @@ def list_devices() -> list[dict]:
     now = datetime.now(timezone.utc)
     sources = active_sources()
     devices, errors = [], []
-    known_names: set[str] = set()  # names of devices that have their own agent or MDM
+    by_name: dict[str, dict] = {}  # devices that have their own agent or MDM, by name
     conn = connect(settings.database_path)
     try:
         for source in sources:
@@ -58,16 +61,29 @@ def list_devices() -> list[dict]:
                 log.warning("%s devices left out: %s", source.title, exc)
                 errors.append(f"{source.title}: {exc}")
                 continue
-            if source.slot == "network":
-                found = [d for d in found if d["name"].casefold() not in known_names]
-            else:
-                known_names |= {d["name"].casefold() for d in found}
-            devices += found
+            for device in found:
+                device.setdefault("networkId", None)
+                if source.slot != "network":
+                    by_name[device["name"].casefold()] = device
+                elif (twin := by_name.get(device["name"].casefold())) is not None:
+                    attach_network(twin, device)
+                    continue
+                else:
+                    device["networkId"] = device["id"]
+                devices.append(device)
     finally:
         conn.close()
     if sources and len(errors) == len(sources):
         raise DevicesUnavailable(" / ".join(errors))
     return devices
+
+
+def attach_network(device: dict, dns_device: dict) -> None:
+    """Show a DNS device's events on the host or mobile device with the same name."""
+    device["networkId"] = dns_device["id"]
+    for severity, count in dns_device["alertCounts"].items():
+        device["alertCounts"][severity] += count
+    device["hiddenCount"] += dns_device["hiddenCount"]
 
 
 # ---- Host slot table: alerts ----
@@ -229,6 +245,82 @@ def device_posture(device_id: str, now: datetime | None = None) -> dict | None:
             "lastSync": snap.get("last_update"),
             "polledAt": row["taken_at"],
         },
+        "events": events[:POSTURE_EVENT_LIMIT],
+        "hiddenCount": hidden,
+    }
+
+
+# ---- Network slot table: dns_events ----
+
+DNS_ID_PREFIX = "dns-"  # network-slot device ids: "dns-" + the device's first address
+
+
+def dns_addresses(conn: sqlite3.Connection, dns_id: str) -> tuple[str | None, list[str]]:
+    """A DNS device's name and all its addresses: those the DNS server has under the same name."""
+    address = dns_id.removeprefix(DNS_ID_PREFIX)
+    row = conn.execute("SELECT name FROM dns_clients WHERE address = ?", (address,)).fetchone()
+    if row is None or not row["name"]:
+        return None, [address]
+    others = [r["address"] for r in conn.execute(
+        "SELECT address FROM dns_clients WHERE name = ? COLLATE NOCASE AND address != ?", (row["name"], address))]
+    return row["name"], [address, *others]
+
+
+def split_dns(conn: sqlite3.Connection, dns_id: str, addresses: list[str], now: datetime,
+              since: datetime | None = None) -> tuple[list[dict], int]:
+    """Return a DNS device's open events (flagged first, then newest), and how many are hidden."""
+    reviews = device_reviews(conn, dns_id, now)
+    marks = ",".join("?" * len(addresses))
+    rows = conn.execute(
+        "SELECT id, client_address, event_type, rule_id, level, severity, timestamp, domain, summary, details_json "
+        f"FROM dns_events WHERE client_address IN ({marks}) AND timestamp >= ? ORDER BY timestamp DESC, id DESC",
+        (*addresses, since.isoformat() if since else ""),
+    )
+    events, hidden = [], 0
+    for e in rows:
+        tag = review_tag(reviews.get(f"dns:{e['client_address']}:{e['id']}"), e["timestamp"])
+        if tag == "hidden":
+            hidden += 1
+            continue
+        events.append({
+            "id": e["id"],
+            "time": local_time(e["timestamp"]),
+            "timestamp": e["timestamp"],
+            "eventType": e["event_type"],
+            "ruleId": e["rule_id"],
+            "level": e["level"],
+            "severity": e["severity"],
+            "summary": e["summary"],  # fixed template, but may contain a domain name: untrusted text
+            "count": json.loads(e["details_json"]).get("count", 1),
+            "review": tag,
+        })
+    events.sort(key=lambda e: e["review"] != "flagged")  # stable: flagged first, newest first
+    return events, hidden
+
+
+def device_network(dns_id: str, now: datetime | None = None) -> dict | None:
+    """A device's DNS activity: its addresses, when it was seen, and its recent DNS events.
+
+    None if the id is not a DNS device id. Read from SQLite only, so it never calls the DNS server.
+    """
+    if not dns_id.startswith(DNS_ID_PREFIX):
+        return None
+    now = now or datetime.now(timezone.utc)
+    conn = connect(settings.database_path)
+    try:
+        name, addresses = dns_addresses(conn, dns_id)
+        marks = ",".join("?" * len(addresses))
+        first, last = conn.execute(
+            f"SELECT MIN(first_seen), MAX(last_seen) FROM dns_clients WHERE address IN ({marks})", addresses
+        ).fetchone()
+        events, hidden = split_dns(conn, dns_id, addresses, now)
+    finally:
+        conn.close()
+    return {
+        "name": name,
+        "addresses": addresses,
+        "firstSeen": first,
+        "lastSeen": last,
         "events": events[:POSTURE_EVENT_LIMIT],
         "hiddenCount": hidden,
     }

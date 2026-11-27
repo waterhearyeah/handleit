@@ -1,6 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import laptopImg from '../assets/devices/laptop.png'
-import phoneImg from '../assets/devices/phone.png'
+import { deviceImage } from '../data/deviceImage'
 import { maxLevel, show, topSeverity, type Device } from '../data/devices'
 import { BubbleShell, BurstDroplets } from './Bubble'
 
@@ -43,7 +42,7 @@ export function DeviceNode({ device, size, hovered, bursting, index, onHover, on
           <BubbleShell state={state} />
           <motion.img
             className={`device-img ${device.kind}`}
-            src={device.kind === 'laptop' ? laptopImg : phoneImg}
+            src={deviceImage(device.kind)}
             alt=""
             draggable={false}
             animate={

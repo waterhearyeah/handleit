@@ -204,6 +204,7 @@ h2 { font-size: 16px; font-weight: 500; margin: 0 0 14px; }
 }
 .device-img.laptop { width: 68%; }
 .device-img.phone { width: 38%; }
+.device-img.unknown { width: 52%; }
 
 .floor {
   position: absolute;

@@ -249,20 +249,28 @@ class Named:
         self.slot, self.title, self.names = slot, slot, names
 
     def devices(self, conn, now):
-        return [{"id": f"{self.slot}-{n}", "name": n} for n in self.names]
+        return [{"id": f"{self.slot}-{n}", "name": n, "alertCounts": {"low": 1, "medium": 0, "high": 0},
+                 "hiddenCount": 0} for n in self.names]
 
 
-def test_dns_device_with_a_known_name_is_not_listed_twice(tmp_path, monkeypatch):
+def test_dns_device_with_a_known_name_is_merged_into_it(tmp_path, monkeypatch):
     monkeypatch.setattr(registry.settings, "database_path", str(tmp_path / "test.db"))
     fake = FakeAdGuard([entry(1, PHONE, -5), entry(2, GUEST, -5)])
     adguard = AdGuardSource(client=fake)
+    adguard.collect(connect(tmp_path / "test.db"), NOW - timedelta(minutes=10))  # baseline
+    fake.log.append(entry(3, PHONE, -4, domain="phish.test", reason="FilteredBlackList", list_id=20))
     adguard.collect(connect(tmp_path / "test.db"), NOW)
     monkeypatch.setattr(registry, "_active", [Named("host", "DINO360VER"), Named("mobile", "samsung galaxy"), adguard])
 
     from app.devices import list_devices
-    names = [d["name"] for d in list_devices()]
+    devices = {d["name"]: d for d in list_devices()}
 
-    assert names == ["DINO360VER", "samsung galaxy", "guest-tv.local"]
+    assert list(devices) == ["DINO360VER", "samsung galaxy", "guest-tv.local"]
+    phone = devices["samsung galaxy"]
+    assert phone["id"] == "mobile-samsung galaxy" and phone["networkId"] == f"dns-{PHONE}"
+    assert phone["alertCounts"] == {"low": 1, "medium": 1, "high": 0}  # its own low + the DNS threat
+    assert devices["DINO360VER"]["networkId"] == f"dns-{LAPTOP}"  # named in AdGuard, no traffic yet
+    assert devices["guest-tv.local"]["networkId"] == f"dns-{GUEST}"
 
 
 # ---- The AdGuard client ----
@@ -303,3 +311,94 @@ def test_sample_redaction_leaves_no_address_domain_or_provider():
     for secret in ("100.64.0.10", "bank.example.com", "203.0.113.5", "quad9", "ISP", "whois"):
         assert secret not in text
     assert '"reason": "FilteredBlackList"' in text and '"filter_list_id": 20' in text
+
+
+# ---- DNS events on device pages: data, explanations and reviews ----
+
+EXPLANATION = {"what_happened": "A phishing site was blocked.", "why_it_matters": "It could steal passwords.",
+               "possible_reasons": ["A bad link", "An ad"], "questions": ["Did you click a link?"]}
+
+
+class FakeOllama:
+    def __init__(self, *answers):
+        self.answers, self.requests = list(answers), []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": json.dumps(self.answers.pop(0))}})
+
+
+@pytest.fixture
+def blocked(tmp_path, monkeypatch):
+    """A database where the phone had one phishing site blocked, used by the app's own functions."""
+    db = tmp_path / "app.db"
+    monkeypatch.setattr(registry.settings, "database_path", str(db))
+    fake = FakeAdGuard([entry(1, PHONE, -10)])
+    source = AdGuardSource(client=fake)
+    source.collect(connect(db), NOW - timedelta(minutes=10))
+    fake.log.append(entry(2, PHONE, -5, domain="evil.test", reason="FilteredBlackList", list_id=20))
+    source.collect(connect(db), NOW)
+    return connect(db)
+
+
+def test_device_network_lists_events_for_all_its_addresses(blocked):
+    from app.devices import device_network
+
+    result = device_network(f"dns-{PHONE}", now=NOW)
+
+    assert result["name"] == "samsung galaxy" and result["addresses"] == [PHONE]
+    [event] = result["events"]
+    assert (event["eventType"], event["ruleId"], event["severity"]) == ("dns_blocked_threat", "100210", "medium")
+    assert event["summary"] == "Blocked a lookup of a known dangerous site: evil.test"
+    assert event["review"] is None and result["hiddenCount"] == 0
+    assert device_network("agent-001") is None
+
+
+def test_dns_event_explanation_uses_fixed_actions_and_fences_the_domain(blocked):
+    from app.explain import explain
+    from app.ollama_client import OllamaClient
+    from app.recommendations import RECOMMENDATIONS
+
+    event_id = blocked.execute("SELECT id FROM dns_events").fetchone()[0]
+    fake = FakeOllama(EXPLANATION)
+    llama = OllamaClient("http://ollama.test", "llama3.2:3b", 5, transport=httpx.MockTransport(fake))
+    device = {"id": f"dns-{PHONE}", "name": "samsung galaxy", "kind": "phone", "os": "Android 11"}
+
+    result = explain(blocked, llama, device, str(event_id), now=NOW)
+
+    assert result["facts"]["source"] == "DNS filter" and result["severity"] == "medium"
+    assert result["explanation"]["whatYouCanDo"] == RECOMMENDATIONS["100210"]
+    before, block = fake.requests[0]["messages"][1]["content"].split("<data>", 1)
+    assert "evil.test" in block and "evil.test" not in before
+
+
+def test_hiding_a_dns_event_removes_it_from_the_device(blocked):
+    from app.devices import device_network
+    from app.explain import answer_questions, explain
+    from app.ollama_client import OllamaClient
+    from app.reviews import save_review
+
+    event_id = blocked.execute("SELECT id FROM dns_events").fetchone()[0]
+    fake = FakeOllama(EXPLANATION, {"summary": "A bad link."})
+    llama = OllamaClient("http://ollama.test", "llama3.2:3b", 5, transport=httpx.MockTransport(fake))
+    device = {"id": f"dns-{PHONE}", "name": "samsung galaxy", "kind": "phone", "os": "Android 11"}
+    first = explain(blocked, llama, device, str(event_id), now=NOW)
+    answer_questions(blocked, llama, device, first["id"], ["yes"], now=NOW)
+
+    review = save_review(blocked, device, first["id"], "hidden", now=NOW)
+
+    assert review["source"] == "DNS filter" and review["ruleId"] == "100210"
+    result = device_network(f"dns-{PHONE}", now=NOW)
+    assert result["events"] == [] and result["hiddenCount"] == 1
+
+
+def test_dns_id_of_a_laptop_is_explained_as_that_laptop(monkeypatch):
+    from app import main
+
+    laptop = {"id": "agent-002", "name": "dino360ver", "kind": "laptop", "os": "Windows 11", "networkId": "dns-x"}
+    monkeypatch.setattr(main, "list_devices", lambda: [laptop])
+
+    device = main.device_for("dns-x")
+
+    assert (device["id"], device["name"], device["kind"]) == ("dns-x", "dino360ver", "laptop")
+    assert main.device_for("dns-unknown")["kind"] == "unknown"

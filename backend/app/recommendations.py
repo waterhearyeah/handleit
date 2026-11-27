@@ -74,6 +74,31 @@ _PHONE_OFFLINE = [
 ]
 _PHONE_ONLINE = ["The phone is reporting again. No action is needed."]
 
+# ---- Network (DNS rules, see app/dns.py) ----
+
+_DNS_THREAT_BLOCKED = [
+    "AdGuard stopped this device from reaching a site on a malware or phishing list, so the site was not reached.",
+    "If nobody at home tried to open it, run a full virus scan on this device.",
+    "Look for apps or browser extensions you do not recognise and remove them.",
+]
+_DNS_RISKY_BLOCKED = [
+    "The site was blocked because sites like it are often misused, not because it is known to be harmful.",
+    "If you need it, ask someone technical whether it is safe before allowing it in AdGuard.",
+]
+_DNS_BYPASS = [
+    "Some browsers and apps try to use their own private DNS; AdGuard blocked it so monitoring keeps working.",
+    "If it keeps happening, look for VPN or proxy apps you do not recognise on this device.",
+]
+_DNS_NEW_DEVICE = [
+    "Check that you know this device: a new phone, a guest's device or a smart TV.",
+    "If you do not, remove it in your Tailscale admin console and change your Wi-Fi password.",
+]
+_DNS_FAILURES = [
+    "Many lookups of names that do not exist can be a sign of malware, or of an app that is set up wrongly.",
+    "Run a full virus scan on this device.",
+    "If it keeps happening, ask someone technical to look at it.",
+]
+
 RECOMMENDATIONS: dict[str, list[str]] = {
     **dict.fromkeys(["550"], _FILE_CHANGED),
     **dict.fromkeys(["594", "597", "598", "750", "751", "752"], _REGISTRY),
@@ -93,6 +118,11 @@ RECOMMENDATIONS: dict[str, list[str]] = {
     "100110": _PHONE_UPDATED,
     "100130": _PHONE_OFFLINE,
     "100131": _PHONE_ONLINE,
+    "100201": _DNS_NEW_DEVICE,
+    "100210": _DNS_THREAT_BLOCKED,
+    "100211": _DNS_RISKY_BLOCKED,
+    "100212": _DNS_BYPASS,
+    "100220": _DNS_FAILURES,
 }
 
 GENERIC = [

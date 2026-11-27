@@ -164,9 +164,15 @@ untrusted text: capped at 200 characters and stored as data only.
 Devices: AdGuard's named clients, plus any other address that asked
 something in the last 24 hours. **Name your AdGuard clients exactly as
 handleit shows the devices**: a DNS device with the same name as a Wazuh or
-Headwind device is the same device and is not listed twice. A device known
-only to DNS (a guest's phone, a TV) shows as `source: "DNS filter only"`,
-`kind: "unknown"`.
+Headwind device is the same device. It is not listed twice; instead that
+device's map counts include its DNS events, and its page gets a **Network
+(DNS)** section. A device known only to DNS (a guest's phone, a TV) shows as
+`source: "DNS filter only"`, `kind: "unknown"`, with a generic device icon.
+
+On a device page, the **Network (DNS)** section lists the device's DNS events.
+Each has **Explain** (Llama, with fixed actions per DNS rule in
+`app/recommendations.py`) and the same review outcomes as alerts; a hidden DNS
+event covers that one event only.
 
 ## Headwind MDM (Android)
 
@@ -373,8 +379,7 @@ stored, so it only works while `python -m app.ingester` runs.
 - **DNS stops if AdGuard stops.** With Tailscale's "Override local DNS" on,
   tailnet devices cannot open websites while the AdGuard containers are down.
 - **DNS devices are matched by name.** An AdGuard client must have exactly the
-  same name as the device in handleit, or the device appears twice. DNS events
-  are stored and counted but not yet shown on the device pages.
+  same name as the device in handleit, or the device appears twice.
 - **DNS sees names, not content.** It shows which sites a device looked up,
   not what it did there; a device using its own encrypted DNS (DoH) bypasses
   it, which is why bypass attempts are recorded.

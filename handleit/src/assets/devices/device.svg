@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Device">
+  <!-- A generic network device (for devices seen only by DNS): a box with signal waves. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef3f5"/>
+      <stop offset="1" stop-color="#c9d6db"/>
+    </linearGradient>
+  </defs>
+  <path d="M38 42a31 31 0 0 1 44 0" fill="none" stroke="#2d8796" stroke-width="5" stroke-linecap="round"/>
+  <path d="M47 51a18 18 0 0 1 26 0" fill="none" stroke="#2d8796" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="60" cy="60" r="4.5" fill="#2d8796"/>
+  <rect x="18" y="70" width="84" height="30" rx="8" fill="url(#body)" stroke="#7d8f96" stroke-width="2.5"/>
+  <circle cx="34" cy="85" r="4" fill="#3fbf7f"/>
+  <circle cx="48" cy="85" r="4" fill="#2d8796"/>
+  <rect x="62" y="82" width="28" height="6" rx="3" fill="#9fb0b6"/>
+</svg>

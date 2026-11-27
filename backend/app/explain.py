@@ -78,6 +78,8 @@ CONCLUSION_SCHEMA = {
     "required": ["summary"],
 }
 
+KIND_TEXT = {"laptop": "a laptop", "phone": "a phone"}  # anything else is "a device"
+
 # "Why it matters" for the standard explanation, when Llama is unavailable.
 STANDARD_WHY = {
     "low": "This is a low-severity alert: usually routine activity, worth knowing about "
@@ -113,6 +115,8 @@ def item_context(conn: sqlite3.Connection, device_id: str, item_id: str, now: da
         return _wazuh_context(conn, device_id, device_id.removeprefix("agent-"), item_id, now)
     if device_id.startswith("hw-"):
         return _posture_context(conn, device_id, device_id.removeprefix("hw-"), item_id, now)
+    if device_id.startswith("dns-"):
+        return _dns_context(conn, device_id, item_id, now)
     raise ExplainError(f"Device {device_id} has nothing to explain", 404)
 
 
@@ -202,6 +206,53 @@ def _posture_context(conn, device_id: str, number: str, event_id: str, now: date
     return {"cache_key": f"headwind:{number}:{event_id}", "facts": facts, "data": data}
 
 
+def _dns_context(conn, device_id: str, event_id: str, now: datetime) -> dict:
+    """Facts and data for a DNS event; each event is explained on its own."""
+    from app.devices import dns_addresses  # imported here: devices imports reviews, which imports this module
+
+    _, addresses = dns_addresses(conn, device_id)
+    marks = ",".join("?" * len(addresses))
+    row = conn.execute(
+        f"SELECT * FROM dns_events WHERE id = ? AND client_address IN ({marks})", (event_id, *addresses)
+    ).fetchone()
+    if row is None:
+        raise ExplainError(f"No DNS event {event_id} on device {device_id}", 404)
+
+    def count(since: datetime | None = None) -> int:
+        return conn.execute(
+            f"SELECT COUNT(*) FROM dns_events WHERE client_address IN ({marks}) AND event_type = ? AND timestamp >= ?",
+            (*addresses, row["event_type"], since.isoformat() if since else ""),
+        ).fetchone()[0]
+
+    other_devices = None
+    if row["domain"]:
+        other_devices = conn.execute(
+            f"SELECT COUNT(*) FROM dns_events WHERE domain = ? AND client_address NOT IN ({marks}) AND timestamp >= ?",
+            (row["domain"], *addresses, (now - timedelta(days=7)).isoformat()),
+        ).fetchone()[0]
+    facts = {
+        "source": "DNS filter",
+        "ruleId": row["rule_id"],
+        "level": row["level"],
+        "severity": severity_from_level(row["level"]),
+        "alertTime": row["timestamp"],
+        "countLast24h": count(now - timedelta(hours=24)),
+        "countLast7d": count(now - timedelta(days=7)),
+        "countTotal": count(),
+        "countOtherDevices7d": other_devices,
+        "firstSeen": row["timestamp"],
+        "lastSeen": row["timestamp"],
+    }
+    details = json.loads(row["details_json"] or "{}")
+    data = {
+        "event_type": row["event_type"],
+        "summary": cap(row["summary"]),
+        "domain": cap(row["domain"]),  # chosen by whoever runs the site: untrusted
+        "times_in_the_hour": details.get("count", 1),
+    }
+    return {"cache_key": f"dns:{row['client_address']}:{event_id}", "facts": facts, "data": data}
+
+
 def alert_fields(data: dict) -> dict:
     """Flatten an alert's `data` into at most MAX_FIELDS short, useful key/value pairs."""
     out: dict[str, str] = {}
@@ -241,7 +292,7 @@ def untrusted(device: dict, data: dict) -> dict:
 def facts_text(device: dict, facts: dict) -> str:
     """The trusted facts, written by this code from counted values."""
     lines = [
-        f"Device: a {device['kind']} running {device['os'] or 'an unknown system'}.",
+        f"Device: {KIND_TEXT.get(device['kind'], 'a device')} running {device['os'] or 'an unknown system'}.",
         f"Monitored by: {facts['source']}. Rule {facts['ruleId']}, level {facts['level']}.",
         f"Severity (final, decided by fixed rules): {facts['severity']}.",
         f"This alert was recorded at {facts['alertTime']}.",

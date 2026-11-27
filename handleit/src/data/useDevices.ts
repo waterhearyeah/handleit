@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Device, DevicePosture } from './devices'
+import type { Device, DeviceNetwork, DevicePosture } from './devices'
 import type { Review } from './explain'
 import type { SlotView } from './sources'
 
@@ -54,6 +54,11 @@ export function useDevices(): { devices: Device[]; loading: boolean; error: stri
 /** A Headwind phone's posture from GET /api/devices/{id}/posture. */
 export function usePosture(deviceId: string): ApiState<DevicePosture> {
   return useApi<DevicePosture>(`/api/devices/${encodeURIComponent(deviceId)}/posture`)
+}
+
+/** A device's DNS activity from GET /api/devices/{networkId}/network. */
+export function useNetwork(networkId: string): ApiState<DeviceNetwork> {
+  return useApi<DeviceNetwork>(`/api/devices/${encodeURIComponent(networkId)}/network`)
 }
 
 /** Reviewed alerts from GET /api/reviews; empty filters are left out. */

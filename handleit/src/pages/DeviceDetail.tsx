@@ -1,13 +1,13 @@
 import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import houseImg from '../assets/devices/house.png'
-import laptopImg from '../assets/devices/laptop.png'
-import phoneImg from '../assets/devices/phone.png'
 import { BubbleShell } from '../components/Bubble'
 import { ExplainPanel } from '../components/ExplainPanel'
+import { NetworkPanel } from '../components/NetworkPanel'
 import { PosturePanel } from '../components/PosturePanel'
 import { HiddenNotice, ReviewTagChip } from '../components/ReviewBits'
 import { HOME, severity, show } from '../data/devices'
+import { deviceImage, kindLabel } from '../data/deviceImage'
 import { bringBack, type Review } from '../data/explain'
 import { useDevices } from '../data/useDevices'
 
@@ -49,7 +49,7 @@ export function DeviceDetail() {
     )
   }
 
-  const img = device.kind === 'laptop' ? laptopImg : phoneImg
+  const img = deviceImage(device.kind)
   const fields: [string, string][] = [
     ['IP address', show(device.ip)],
     ['MAC address', show(device.mac)],
@@ -85,7 +85,7 @@ export function DeviceDetail() {
             <span className="floor" />
           </div>
           <div className="node-label">
-            <span className="name">{device.kind === 'laptop' ? 'Laptop' : 'Phone'}</span>
+            <span className="name">{kindLabel(device.kind)}</span>
             <span className="mono muted small">{show(device.ip)}</span>
           </div>
         </section>
@@ -103,7 +103,7 @@ export function DeviceDetail() {
         </section>
       </div>
 
-      {device.source === 'Headwind MDM' ? (
+      {device.source === 'DNS filter only' ? null : device.source === 'Headwind MDM' ? (
         <PosturePanel deviceId={device.id} counts={device.alertCounts} onChange={reload} />
       ) : (
       <section className="alerts">
@@ -170,6 +170,8 @@ export function DeviceDetail() {
         </p>
       </section>
       )}
+
+      {device.networkId && <NetworkPanel networkId={device.networkId} onChange={reload} />}
 
       <section className="conn">
         <div className="section-head">

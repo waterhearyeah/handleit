@@ -219,6 +219,11 @@ def _item_summary(conn: sqlite3.Connection, key: str, item_id: str) -> dict:
             (agent_id, rule_id),
         ).fetchone()
         source = "Wazuh"
+    elif key.startswith("dns:"):
+        row = conn.execute(
+            "SELECT rule_id, level, summary AS description FROM dns_events WHERE id = ?", (item_id,)
+        ).fetchone()
+        source, rule_id = "DNS filter", row["rule_id"]
     else:
         row = conn.execute(
             "SELECT rule_id, level, summary AS description FROM posture_events WHERE id = ?", (item_id,)

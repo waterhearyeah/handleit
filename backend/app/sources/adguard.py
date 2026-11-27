@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from app import adguard_client
 from app.adguard_client import AdGuardClient, AdGuardError
 from app.config import settings
-from app.devices import ALERT_WINDOW, last_seen
+from app.devices import ALERT_WINDOW, last_seen, posture_severity_counts, split_dns
 from app.dns import process, time_key
 from app.posture import cap
 from app.sources.base import SourceUnavailable, map_position
@@ -129,8 +129,10 @@ def dns_device(name: str, addresses: list[str], rows: dict, conn: sqlite3.Connec
     seen = [rows[a]["last_seen"] for a in addresses if a in rows]
     latest = max(seen) if seen else ""
     online = bool(latest) and now - datetime.fromisoformat(latest) <= ONLINE_WINDOW
+    device_id = AdGuardSource.id_prefix + addresses[0]
+    events, hidden = split_dns(conn, device_id, addresses, now, since=now - ALERT_WINDOW)
     return {
-        "id": AdGuardSource.id_prefix + addresses[0],
+        "id": device_id,
         "name": name,
         "kind": "unknown",
         "os": None,
@@ -141,24 +143,10 @@ def dns_device(name: str, addresses: list[str], rows: dict, conn: sqlite3.Connec
         "lastSeen": last_seen(latest, now),
         "position": map_position(AdGuardSource.slot, index),
         "alerts": [],
-        "alertCounts": dns_counts(conn, addresses, now),
-        "hiddenCount": 0,
+        "alertCounts": posture_severity_counts(events),  # open DNS events in the last 24 hours
+        "hiddenCount": hidden,
         "mock": False,
     }
-
-
-def dns_counts(conn: sqlite3.Connection, addresses: list[str], now: datetime) -> dict[str, int]:
-    """A device's DNS events in the last 24 hours, per severity."""
-    counts = {"low": 0, "medium": 0, "high": 0}
-    marks = ",".join("?" * len(addresses))
-    rows = conn.execute(
-        f"SELECT severity, COUNT(*) AS n FROM dns_events WHERE client_address IN ({marks}) "
-        "AND timestamp >= ? GROUP BY severity",
-        (*addresses, (now - ALERT_WINDOW).isoformat()),
-    )
-    for row in rows:
-        counts[row["severity"]] = row["n"]
-    return counts
 
 
 def _is_address(value: str) -> bool:

@@ -36,6 +36,7 @@ interface Device {
                              // last 24 h, open items only: Wazuh alerts, or posture events
   hiddenCount: number        // last 24 h items the user hid after review (not in alerts/alertCounts)
   mock: boolean              // true for placeholder data; every device is real for now
+  networkId: string | null   // id of its DNS activity (GET /api/devices/{networkId}/network); null if none
 }
 
 interface SecurityAlert {
@@ -68,6 +69,42 @@ interface StoredAlert extends SecurityAlert {   // SecurityAlert, see GET /api/d
   // review may also be 'hidden' here
 }
 ```
+
+## `GET /api/devices/{networkId}/network`
+
+A device's DNS activity, using the device's `networkId` (`dns-<address>`).
+Read from SQLite only. `404` for an id that is not a DNS id.
+
+`200` →
+
+```ts
+interface DeviceNetwork {
+  name: string | null        // the DNS server's name for the device
+  addresses: string[]        // every address with that name
+  firstSeen: string | null   // ISO 8601 UTC
+  lastSeen: string | null
+  events: NetworkEvent[]     // open events, flagged first, then newest; at most 50
+  hiddenCount: number
+}
+
+interface NetworkEvent {
+  id: number
+  time: string               // HH:mm, server local time
+  timestamp: string          // ISO 8601 UTC, when it first happened
+  eventType: 'dns_blocked_threat' | 'dns_blocked_risky' | 'dns_bypass_attempt'
+           | 'dns_new_client' | 'dns_many_failures'
+  ruleId: string             // 100210, 100211, 100212, 100201, 100220
+  level: number              // fixed per event type
+  severity: 'low' | 'medium' | 'high'
+  summary: string            // fixed template; may contain a domain name (untrusted text)
+  count: number              // times within the hour
+  review: 'watching' | 'flagged' | null
+}
+```
+
+DNS events are explained with `POST /api/explanations` using the `networkId`
+as `deviceId` and the event id as `itemId`, and reviewed like posture events
+(one event at a time).
 
 ## `GET /api/devices/{id}/posture`
 

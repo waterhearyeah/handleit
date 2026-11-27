@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app import ollama_client
 from app.config import settings
 from app.db import connect
-from app.devices import DevicesUnavailable, device_posture, list_alerts, list_devices
+from app.devices import DevicesUnavailable, device_network, device_posture, list_alerts, list_devices
 from app.explain import ExplainError, answer_questions, explain
 from app.reviews import delete_review, list_reviews, review_for_explanation, save_review
 from app import collector
@@ -69,6 +69,15 @@ def alerts(device_id: str | None = None, severity: str | None = None, limit: int
         conn.close()
 
 
+@app.get("/api/devices/{device_id}/network")
+def network(device_id: str) -> dict:
+    """A device's DNS activity and recent DNS events; use the device's networkId. 404 for other ids."""
+    result = device_network(device_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"{device_id} is not a DNS device id (use the device's networkId)")
+    return result
+
+
 @app.get("/api/devices/{device_id}/posture")
 def posture(device_id: str) -> dict:
     """Current posture and recent posture events of a Headwind phone; 404 otherwise."""
@@ -101,13 +110,22 @@ def llama() -> ollama_client.OllamaClient:
 
 
 def device_for(device_id: str) -> dict:
-    """The device's kind and OS for the prompt; falls back to the id alone if sources are down."""
+    """The device's name, kind and OS for prompts and reviews.
+
+    A DNS id ("dns-...") of a laptop or phone belongs to that device: its name,
+    kind and OS are used, under the DNS id. Falls back to the id alone if the
+    sources are down.
+    """
     try:
-        found = next((d for d in list_devices() if d["id"] == device_id), None)
+        devices = list_devices()
     except DevicesUnavailable:
-        found = None
-    return found or {"id": device_id, "kind": "laptop" if device_id.startswith("agent-") else "phone",
-                     "os": None}
+        devices = []
+    found = next((d for d in devices if d["id"] == device_id), None)
+    twin = next((d for d in devices if d.get("networkId") == device_id), None)
+    if found is None and twin is not None:
+        found = {**twin, "id": device_id}
+    kind = "laptop" if device_id.startswith("agent-") else "phone" if device_id.startswith("hw-") else "unknown"
+    return found or {"id": device_id, "kind": kind, "os": None}
 
 
 def run_explain(work) -> dict:

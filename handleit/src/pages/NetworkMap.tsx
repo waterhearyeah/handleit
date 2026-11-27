@@ -147,7 +147,7 @@ export function NetworkMap() {
         <span>
           <span className="mono foot-key">Explore</span> Your devices. One home. Hover for status, click for details.
         </span>
-        <span className="mono faint">Windows: Wazuh · Android: Headwind MDM</span>
+        <span className="mono faint">Tools: see Customize</span>
       </footer>
     </main>
   )
