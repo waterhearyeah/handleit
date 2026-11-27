@@ -14,6 +14,8 @@ from app.db import connect
 from app.headwind_client import HeadwindError
 from app.sources import registry
 from app.sources.base import SLOTS, SourceUnavailable
+from app.adguard_client import AdGuardError
+from app.sources.adguard import AdGuardSource
 from app.sources.headwind import HeadwindSource
 from app.sources.wazuh import WazuhSource
 from app.wazuh_client import Agent, WazuhError
@@ -65,7 +67,36 @@ def headwind(tmp_path, error=None):
 
 
 # Every adapter, built with fake tool data. Add new adapters here.
-ADAPTERS = {"wazuh": wazuh, "headwind": headwind}
+class FakeAdGuard:
+    """Plays AdGuard Home: one named client and one query, or an error."""
+
+    def __init__(self, error: str | None = None) -> None:
+        self.error = error
+
+    def _check(self):
+        if self.error:
+            raise AdGuardError(self.error)
+
+    def clients(self):
+        self._check()
+        return {"clients": [{"name": "samsung galaxy", "ids": ["100.64.0.2"]}], "auto_clients": []}
+
+    def filter_lists(self):
+        self._check()
+        return {"filters": [{"id": 1, "name": "AdGuard DNS filter"}]}
+
+    def query_log(self, limit=500, older_than=None):
+        self._check()
+        entry = {"time": "2026-11-27T11:00:00.000000000Z", "client": "100.64.0.2",
+                 "question": {"name": "example.test"}, "reason": "NotFilteredNotFound", "status": "NOERROR"}
+        return {"data": [] if older_than else [entry], "oldest": entry["time"]}
+
+
+def adguard(tmp_path, error=None):
+    return AdGuardSource(client=FakeAdGuard(error))
+
+
+ADAPTERS = {"wazuh": wazuh, "headwind": headwind, "adguard": adguard}
 
 
 @pytest.fixture(params=sorted(ADAPTERS))

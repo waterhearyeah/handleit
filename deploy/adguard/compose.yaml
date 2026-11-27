@@ -1,0 +1,39 @@
+# AdGuard Home for handleit's network slot, on its own Tailscale address.
+#
+# The tailscale container joins your tailnet as a device called "adguard".
+# AdGuard Home shares that container's network, so:
+# - it gets its own 100.x address: Windows' own use of port 53 is never touched;
+# - DNS queries arrive over Tailscale with each device's real address, so
+#   AdGuard can tell your devices apart (Docker Desktop's port forwarding cannot);
+# - no ports are opened on the Windows host at all.
+#
+# Start:  docker compose up -d      (in this folder, after creating .env)
+# Stop:   docker compose down       (devices using it for DNS lose DNS while it is down)
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}          # from .env, never committed; only needed for the first start
+      - TS_HOSTNAME=adguard               # the device name shown in your tailnet
+      - TS_STATE_DIR=/var/lib/tailscale   # keeps the login, so the 100.x address stays the same
+      - TS_USERSPACE=false                # real network device, so AdGuard sees real client addresses
+      - TS_ACCEPT_DNS=false               # this device must not send its own DNS to itself
+    volumes:
+      - ./tailscale-state:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    restart: unless-stopped
+
+  adguardhome:
+    image: adguard/adguardhome:latest
+    network_mode: service:tailscale      # share the tailscale container's network and 100.x address
+    volumes:
+      - ./adguard-work:/opt/adguardhome/work   # query log and statistics
+      - ./adguard-conf:/opt/adguardhome/conf   # settings, admin user, blocklists
+    depends_on:
+      - tailscale
+    restart: unless-stopped

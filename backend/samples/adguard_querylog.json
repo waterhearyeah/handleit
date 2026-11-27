@@ -1,0 +1,1151 @@
+{
+  "status": {
+    "version": "v1.0.0",
+    "running": true,
+    "protection_enabled": true,
+    "dns_port": 53
+  },
+  "querylog_first_20": [
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-1>",
+          "ttl": 21600
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-2>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-3>",
+          "ttl": 21600
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-4>",
+          "ttl": 20
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-5>",
+          "ttl": 20
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-6>",
+          "ttl": 20
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-7>",
+          "ttl": 20
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-8>",
+          "ttl": 20
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "17.813399",
+      "question": {
+        "class": "IN",
+        "name": "<domain-10>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:50:16.029528821Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-1>",
+          "ttl": 21600
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-2>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-3>",
+          "ttl": 21600
+        },
+        {
+          "type": "A",
+          "value": "<domain-11>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-12>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-13>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-14>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-15>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-16>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-17>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-18>",
+          "ttl": 20
+        },
+        {
+          "type": "A",
+          "value": "<domain-19>",
+          "ttl": 20
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "16.451826",
+      "question": {
+        "class": "IN",
+        "name": "<domain-10>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:50:16.02817565Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "AAAA",
+          "value": "<domain-20>",
+          "ttl": 60
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-21>",
+          "ttl": 60
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-22>",
+          "ttl": 60
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "10.734472",
+      "question": {
+        "class": "IN",
+        "name": "<domain-23>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:22.965889961Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "A",
+          "value": "<domain-24>",
+          "ttl": 60
+        },
+        {
+          "type": "A",
+          "value": "<domain-25>",
+          "ttl": 60
+        },
+        {
+          "type": "A",
+          "value": "<domain-26>",
+          "ttl": 60
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "10.295692",
+      "question": {
+        "class": "IN",
+        "name": "<domain-23>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:22.965425785Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-27>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-28>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-29>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-30>",
+          "ttl": 60
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-31>",
+          "ttl": 300
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-32>",
+          "ttl": 300
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "23.928682",
+      "question": {
+        "class": "IN",
+        "name": "<domain-33>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:22.459653875Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-27>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-28>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-29>",
+          "ttl": 60
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-30>",
+          "ttl": 60
+        },
+        {
+          "type": "A",
+          "value": "<domain-34>",
+          "ttl": 300
+        },
+        {
+          "type": "A",
+          "value": "<domain-35>",
+          "ttl": 300
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "20.545168999999998",
+      "question": {
+        "class": "IN",
+        "name": "<domain-33>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:22.456294123Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "A",
+          "value": "<domain-36>",
+          "ttl": 181
+        },
+        {
+          "type": "A",
+          "value": "<domain-37>",
+          "ttl": 181
+        },
+        {
+          "type": "A",
+          "value": "<domain-38>",
+          "ttl": 181
+        },
+        {
+          "type": "A",
+          "value": "<domain-39>",
+          "ttl": 181
+        },
+        {
+          "type": "A",
+          "value": "<domain-40>",
+          "ttl": 181
+        },
+        {
+          "type": "A",
+          "value": "<domain-41>",
+          "ttl": 181
+        },
+        {
+          "type": "A",
+          "value": "<domain-42>",
+          "ttl": 181
+        },
+        {
+          "type": "A",
+          "value": "<domain-43>",
+          "ttl": 181
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-3>",
+      "client_info": {
+        "name": "<domain-44>",
+        "disallowed_rule": "<address-3>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "8.581831",
+      "question": {
+        "class": "IN",
+        "name": "<domain-45>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:19.016534154Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "AAAA",
+          "value": "<domain-46>",
+          "ttl": 167
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-47>",
+          "ttl": 167
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-48>",
+          "ttl": 167
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-49>",
+          "ttl": 167
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-50>",
+          "ttl": 167
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-51>",
+          "ttl": 167
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-52>",
+          "ttl": 167
+        },
+        {
+          "type": "AAAA",
+          "value": "<domain-53>",
+          "ttl": 167
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-3>",
+      "client_info": {
+        "name": "<domain-44>",
+        "disallowed_rule": "<address-3>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "8.45601",
+      "question": {
+        "class": "IN",
+        "name": "<domain-45>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:19.01641744Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "AAAA",
+          "value": "<domain-54>",
+          "ttl": 300
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "21.758718",
+      "question": {
+        "class": "IN",
+        "name": "<domain-55>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:18.794465826Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "A",
+          "value": "<domain-56>",
+          "ttl": 226
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "8.933516000000001",
+      "question": {
+        "class": "IN",
+        "name": "<domain-55>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:18.781573483Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-57>",
+          "ttl": 120
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-58>",
+          "ttl": 60
+        },
+        {
+          "type": "A",
+          "value": "<domain-59>",
+          "ttl": 10
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "17.854728",
+      "question": {
+        "class": "IN",
+        "name": "<domain-60>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:16.205973184Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-57>",
+          "ttl": 110
+        },
+        {
+          "type": "CNAME",
+          "value": "<domain-61>",
+          "ttl": 50
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "8.837814",
+      "question": {
+        "class": "IN",
+        "name": "<domain-60>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:16.19688277Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "A",
+          "value": "<domain-62>",
+          "ttl": 60
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "9.809004",
+      "question": {
+        "class": "IN",
+        "name": "<domain-63>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:09.445781007Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer_dnssec": false,
+      "cached": true,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "0.041581",
+      "question": {
+        "class": "IN",
+        "name": "<domain-63>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:09.436003224Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "18.133625000000002",
+      "question": {
+        "class": "IN",
+        "name": "<domain-64>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:09.14851453Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "A",
+          "value": "<domain-65>",
+          "ttl": 52
+        },
+        {
+          "type": "A",
+          "value": "<domain-66>",
+          "ttl": 52
+        },
+        {
+          "type": "A",
+          "value": "<domain-67>",
+          "ttl": 52
+        },
+        {
+          "type": "A",
+          "value": "<domain-68>",
+          "ttl": 52
+        },
+        {
+          "type": "A",
+          "value": "<domain-69>",
+          "ttl": 52
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "15.300691",
+      "question": {
+        "class": "IN",
+        "name": "<domain-64>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:09.145728375Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-70>",
+          "ttl": 3600
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "11.450482999999998",
+      "question": {
+        "class": "IN",
+        "name": "<domain-71>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NXDOMAIN",
+      "time": "2026-11-27T09:49:05.055063127Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "CNAME",
+          "value": "<domain-70>",
+          "ttl": 3574
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "8.19795",
+      "question": {
+        "class": "IN",
+        "name": "<domain-71>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NXDOMAIN",
+      "time": "2026-11-27T09:49:05.051858177Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "A",
+          "value": "<domain-72>",
+          "ttl": 202
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "8.990477",
+      "question": {
+        "class": "IN",
+        "name": "<domain-73>",
+        "type": "A"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:04.599119987Z",
+      "upstream": "<address-2>"
+    },
+    {
+      "answer": [
+        {
+          "type": "AAAA",
+          "value": "<domain-74>",
+          "ttl": 226
+        }
+      ],
+      "answer_dnssec": false,
+      "cached": false,
+      "client": "<address-1>",
+      "client_info": {
+        "name": "<domain-9>",
+        "disallowed_rule": "<address-1>",
+        "disallowed": false
+      },
+      "client_proto": "",
+      "elapsedMs": "8.991619",
+      "question": {
+        "class": "IN",
+        "name": "<domain-73>",
+        "type": "AAAA"
+      },
+      "reason": "NotFilteredNotFound",
+      "rules": [],
+      "status": "NOERROR",
+      "time": "2026-11-27T09:49:04.599016837Z",
+      "upstream": "<address-2>"
+    }
+  ],
+  "querylog_oldest": "2026-11-27T09:47:48.759140045Z",
+  "clients": {
+    "clients": [
+      {
+        "safe_search": {
+          "enabled": false,
+          "bing": false,
+          "duckduckgo": false,
+          "ecosia": false,
+          "google": false,
+          "pixabay": false,
+          "yandex": false,
+          "youtube": false
+        },
+        "blocked_services_schedule": {
+          "time_zone": "Asia/Kuala_Lumpur"
+        },
+        "name": "<domain-75>",
+        "blocked_services": [],
+        "ids": [
+          "<address-4>"
+        ],
+        "tags": [],
+        "upstreams": [],
+        "filtering_enabled": false,
+        "parental_enabled": false,
+        "safebrowsing_enabled": false,
+        "use_global_blocked_services": false,
+        "use_global_settings": false,
+        "ignore_querylog": false,
+        "ignore_statistics": false,
+        "upstreams_cache_size": 4194304,
+        "upstreams_cache_enabled": false
+      },
+      {
+        "safe_search": {
+          "enabled": false,
+          "bing": false,
+          "duckduckgo": false,
+          "ecosia": false,
+          "google": false,
+          "pixabay": false,
+          "yandex": false,
+          "youtube": false
+        },
+        "blocked_services_schedule": {
+          "time_zone": "Asia/Kuala_Lumpur"
+        },
+        "name": "<domain-9>",
+        "blocked_services": [],
+        "ids": [
+          "<address-1>"
+        ],
+        "tags": [],
+        "upstreams": [],
+        "filtering_enabled": false,
+        "parental_enabled": false,
+        "safebrowsing_enabled": false,
+        "use_global_blocked_services": false,
+        "use_global_settings": false,
+        "ignore_querylog": false,
+        "ignore_statistics": false,
+        "upstreams_cache_size": 4194304,
+        "upstreams_cache_enabled": false
+      },
+      {
+        "safe_search": {
+          "enabled": false,
+          "bing": false,
+          "duckduckgo": false,
+          "ecosia": false,
+          "google": false,
+          "pixabay": false,
+          "yandex": false,
+          "youtube": false
+        },
+        "blocked_services_schedule": {
+          "time_zone": "Asia/Kuala_Lumpur"
+        },
+        "name": "<domain-76>",
+        "blocked_services": [],
+        "ids": [
+          "<address-5>"
+        ],
+        "tags": [],
+        "upstreams": [],
+        "filtering_enabled": false,
+        "parental_enabled": false,
+        "safebrowsing_enabled": false,
+        "use_global_blocked_services": false,
+        "use_global_settings": false,
+        "ignore_querylog": false,
+        "ignore_statistics": false,
+        "upstreams_cache_size": 4194304,
+        "upstreams_cache_enabled": false
+      },
+      {
+        "safe_search": {
+          "enabled": false,
+          "bing": false,
+          "duckduckgo": false,
+          "ecosia": false,
+          "google": false,
+          "pixabay": false,
+          "yandex": false,
+          "youtube": false
+        },
+        "blocked_services_schedule": {
+          "time_zone": "Asia/Kuala_Lumpur"
+        },
+        "name": "<domain-44>",
+        "blocked_services": [],
+        "ids": [
+          "<address-3>"
+        ],
+        "tags": [],
+        "upstreams": [],
+        "filtering_enabled": false,
+        "parental_enabled": false,
+        "safebrowsing_enabled": false,
+        "use_global_blocked_services": false,
+        "use_global_settings": false,
+        "ignore_querylog": false,
+        "ignore_statistics": false,
+        "upstreams_cache_size": 4194304,
+        "upstreams_cache_enabled": false
+      }
+    ],
+    "auto_clients": [
+      {
+        "ip": "<address-6>",
+        "name": "<domain-77>",
+        "source": "etc/hosts"
+      },
+      {
+        "ip": "<address-7>",
+        "name": "<domain-78>",
+        "source": "etc/hosts"
+      },
+      {
+        "ip": "<address-8>",
+        "name": "<domain-78>",
+        "source": "etc/hosts"
+      },
+      {
+        "ip": "<address-9>",
+        "name": "",
+        "source": "ARP"
+      },
+      {
+        "ip": "<address-10>",
+        "name": "<domain-79>",
+        "source": "etc/hosts"
+      },
+      {
+        "ip": "<address-11>",
+        "name": "<domain-80>",
+        "source": "etc/hosts"
+      },
+      {
+        "ip": "<address-12>",
+        "name": "<domain-81>",
+        "source": "etc/hosts"
+      },
+      {
+        "ip": "<address-13>",
+        "name": "<domain-82>",
+        "source": "etc/hosts"
+      }
+    ],
+    "supported_tags": [
+      "device_audio",
+      "device_camera",
+      "device_gameconsole",
+      "device_laptop",
+      "device_nas",
+      "device_other",
+      "device_pc",
+      "device_phone",
+      "device_printer",
+      "device_securityalarm",
+      "device_tablet",
+      "device_tv",
+      "os_android",
+      "os_ios",
+      "os_linux",
+      "os_macos",
+      "os_other",
+      "os_windows",
+      "user_admin",
+      "user_child",
+      "user_regular"
+    ]
+  },
+  "filter_lists": [
+    {
+      "id": 1,
+      "name": "AdGuard DNS filter",
+      "enabled": true,
+      "rules_count": 195505
+    },
+    {
+      "id": 2,
+      "name": "AdAway Default Blocklist",
+      "enabled": false,
+      "rules_count": 0
+    },
+    {
+      "id": 1795772005,
+      "name": "Dandelion Sprout's Anti-Malware List",
+      "enabled": true,
+      "rules_count": 12490
+    },
+    {
+      "id": 1795772006,
+      "name": "Phishing URL Blocklist (PhishTank and OpenPhish)",
+      "enabled": true,
+      "rules_count": 16216
+    },
+    {
+      "id": 1795772007,
+      "name": "HaGeZi's Badware Hoster Blocklist",
+      "enabled": true,
+      "rules_count": 1394
+    },
+    {
+      "id": 1795772008,
+      "name": "HaGeZi's DNS Rebind Protection",
+      "enabled": true,
+      "rules_count": 74
+    },
+    {
+      "id": 1795772009,
+      "name": "HaGeZi's Encrypted DNS/VPN/TOR/Proxy Bypass",
+      "enabled": true,
+      "rules_count": 16864
+    },
+    {
+      "id": 1795772010,
+      "name": "HaGeZi's DynDNS Blocklist",
+      "enabled": true,
+      "rules_count": 1941
+    },
+    {
+      "id": 1795772011,
+      "name": "HaGeZi's The World's Most Abused TLDs",
+      "enabled": true,
+      "rules_count": 442
+    },
+    {
+      "id": 1795772012,
+      "name": "HaGeZi's Threat Intelligence Feeds",
+      "enabled": true,
+      "rules_count": 1107176
+    },
+    {
+      "id": 1795772013,
+      "name": "HaGeZi's URL Shortener Blocklist",
+      "enabled": true,
+      "rules_count": 9799
+    },
+    {
+      "id": 1795772014,
+      "name": "NoCoin Filter List",
+      "enabled": true,
+      "rules_count": 312
+    },
+    {
+      "id": 1795772015,
+      "name": "Phishing Army",
+      "enabled": true,
+      "rules_count": 146780
+    },
+    {
+      "id": 1795772016,
+      "name": "Scam Blocklist by DurableNapkin",
+      "enabled": true,
+      "rules_count": 916
+    },
+    {
+      "id": 1795772017,
+      "name": "ShadowWhisperer's Malware List",
+      "enabled": true,
+      "rules_count": 29527
+    },
+    {
+      "id": 1795772018,
+      "name": "Stalkerware Indicators List",
+      "enabled": true,
+      "rules_count": 929
+    },
+    {
+      "id": 1795772019,
+      "name": "The Big List of Hacked Malware Web Sites",
+      "enabled": true,
+      "rules_count": 13468
+    },
+    {
+      "id": 1795772020,
+      "name": "uBlock\u2080 filters \u2013 Badware risks",
+      "enabled": true,
+      "rules_count": 3568
+    },
+    {
+      "id": 1795772021,
+      "name": "Malicious URL Blocklist (URLHaus)",
+      "enabled": true,
+      "rules_count": 2146
+    }
+  ]
+}

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from app.config import settings
 from app.db import connect
+from app.sources.adguard import AdGuardSource
 from app.sources.base import SLOTS, Source
 from app.sources.headwind import HeadwindSource
 from app.sources.wazuh import WazuhSource
@@ -25,7 +26,7 @@ NONE = "none"  # leave a slot empty
 SOURCES: dict[str, dict[str, type]] = {
     "host": {"wazuh": WazuhSource},
     "mobile": {"headwind": HeadwindSource},
-    "network": {},  # DNS adapters come in a later step
+    "network": {"adguard": AdGuardSource},
 }
 
 

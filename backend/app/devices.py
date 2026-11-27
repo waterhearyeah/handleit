@@ -37,7 +37,9 @@ def list_devices() -> list[dict]:
     """Return the devices of every active source, in slot order (host, mobile, network).
 
     If a source is down its devices are left out and the reason is logged;
-    only when all of them are down is DevicesUnavailable raised.
+    only when all of them are down is DevicesUnavailable raised. A network
+    (DNS) device with the same name as a host or mobile device is the same
+    device, so it is not listed twice.
     """
     # Imported here: the adapters themselves import the helpers in this module.
     from app.sources.base import SourceUnavailable
@@ -46,14 +48,21 @@ def list_devices() -> list[dict]:
     now = datetime.now(timezone.utc)
     sources = active_sources()
     devices, errors = [], []
+    known_names: set[str] = set()  # names of devices that have their own agent or MDM
     conn = connect(settings.database_path)
     try:
         for source in sources:
             try:
-                devices += source.devices(conn, now)
+                found = source.devices(conn, now)
             except SourceUnavailable as exc:
                 log.warning("%s devices left out: %s", source.title, exc)
                 errors.append(f"{source.title}: {exc}")
+                continue
+            if source.slot == "network":
+                found = [d for d in found if d["name"].casefold() not in known_names]
+            else:
+                known_names |= {d["name"].casefold() for d in found}
+            devices += found
     finally:
         conn.close()
     if sources and len(errors) == len(sources):

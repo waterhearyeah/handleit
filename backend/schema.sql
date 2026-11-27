@@ -103,3 +103,37 @@ CREATE TABLE IF NOT EXISTS source_choices (
     name       TEXT NOT NULL,          -- an adapter name, or 'none'
     chosen_at  TEXT NOT NULL           -- UTC ISO 8601
 );
+
+-- ---- Network slot (DNS) ----
+
+-- Every device that has asked the DNS server something, by address.
+CREATE TABLE IF NOT EXISTS dns_clients (
+    address             TEXT PRIMARY KEY,   -- the address the DNS server sees (a Tailscale IP in the lab)
+    name                TEXT,               -- the DNS server's name for it, if any
+    first_seen          TEXT NOT NULL,      -- UTC ISO 8601
+    last_seen           TEXT NOT NULL,
+    failures_since      TEXT,               -- start of the current hour of failed lookups
+    failures            INTEGER NOT NULL DEFAULT 0,
+    failures_alerted_at TEXT                -- when the last "many failed lookups" event was raised
+);
+
+-- One row per DNS event; only events are stored, never the full query log.
+CREATE TABLE IF NOT EXISTS dns_events (
+    id             INTEGER PRIMARY KEY,
+    client_address TEXT NOT NULL,
+    event_type     TEXT NOT NULL,      -- dns_blocked_threat, dns_new_client, ... (app/dns.py RULES)
+    rule_id        TEXT NOT NULL,
+    level          INTEGER NOT NULL,
+    severity       TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high')),
+    timestamp      TEXT NOT NULL,      -- UTC ISO 8601, when it first happened
+    domain         TEXT,               -- the site looked up: untrusted text, capped
+    summary        TEXT NOT NULL,      -- from a fixed template
+    details_json   TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_dns_events_client_time ON dns_events (client_address, timestamp);
+
+-- Where the DNS poller stopped reading the query log.
+CREATE TABLE IF NOT EXISTS dns_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);

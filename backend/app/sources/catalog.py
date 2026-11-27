@@ -149,12 +149,15 @@ CATALOG: tuple[Tool, ...] = (
         "A DNS server for your own network that blocks ads, trackers and harmful sites, with a query log.",
         "https://github.com/AdguardTeam/AdGuardHome",
         (
-            "Run AdGuard Home with its official Docker image on a computer where port 53 is free. "
-            "On the lab laptop, Windows already uses port 53, so use a small Linux virtual machine or another computer.",
-            "Open its setup page, create an admin user and add malware and phishing blocklists.",
-            "Point your devices at it: set its address as the DNS server in your router, on each device, "
-            "or in Tailscale's DNS settings.",
+            "Create a Tailscale auth key, then start AdGuard Home with handleit's Docker setup in "
+            "deploy/adguard: it runs on its own Tailscale address, so Windows' use of port 53 is not a problem.",
+            "Open its setup page, create an admin user, add the Security blocklists and turn on "
+            "browsing security.",
+            "Add each of your devices as a client, named exactly as handleit shows it.",
+            "In Tailscale's DNS settings, add AdGuard's address as a nameserver and turn on Override local DNS.",
+            "In backend/.env, set AdGuard's address and the admin user and password.",
         ),
+        ("ADGUARD_URL", "ADGUARD_USER", "ADGUARD_PASSWORD"),
     ),
     Tool(
         "pihole", "network", "Pi-hole", OPEN_SOURCE, "EUPL-1.2, free",

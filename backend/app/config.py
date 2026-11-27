@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     headwind_poll_seconds: int = 300
     headwind_offline_minutes: int = 15
 
+    # AdGuard Home DNS server for the network slot (read-only). Plain HTTP over Tailscale in the lab.
+    adguard_url: str = ""
+    adguard_user: str = ""
+    adguard_password: SecretStr = SecretStr("")
+    adguard_poll_seconds: int = 60
+
     # Local Llama through Ollama, used only to explain alerts in plain language.
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2:3b"

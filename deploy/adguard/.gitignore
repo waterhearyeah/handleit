@@ -1,0 +1,5 @@
+# Secrets and data stay on this machine
+.env
+tailscale-state/
+adguard-work/
+adguard-conf/

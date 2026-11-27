@@ -45,7 +45,7 @@ filled by one adapter in `app/sources/`, chosen in `.env`:
 |---|---|---|---|---|
 | host | Security on computers | `HOST_SOURCE` | `wazuh` | `wazuh` |
 | mobile | Management of phones | `MOBILE_SOURCE` | `headwind` | `headwind` |
-| network | What crosses the network (DNS) | `NETWORK_SOURCE` | `none` | none yet |
+| network | What crosses the network (DNS) | `NETWORK_SOURCE` | `none` | `adguard` |
 
 `none` leaves a slot empty. An unknown name stops the API at start-up with
 the list of valid names. A choice made on the **Customize** page (see below)
@@ -118,6 +118,55 @@ should return `{"status":"ok"}`.
 For live data, keep three things running: Docker Desktop with the Wazuh
 manager, `python -m app.main`, and `python -m app.ingester` (the API only
 serves alerts the ingester has already stored).
+
+## AdGuard Home (DNS, network slot)
+
+AdGuard Home is the DNS server for every device on the tailnet. It runs in
+Docker on its own Tailscale address (`../deploy/adguard`, with its own setup
+steps), so it needs no virtual machine, does not clash with Windows' use of
+port 53, and sees each device's real address. Choose it with
+`NETWORK_SOURCE=adguard` or on the Customize page, and set in `.env`:
+
+| Variable | Meaning |
+|---|---|
+| `ADGUARD_URL` | AdGuard's admin address, e.g. `http://<adguard 100.x>` |
+| `ADGUARD_USER` / `ADGUARD_PASSWORD` | The admin user from AdGuard's setup page (used read-only) |
+| `ADGUARD_POLL_SECONDS` | How often the query log is read (default 60) |
+
+```powershell
+python -m app.adguard_client                 # status, named clients, recent queries per device
+python -m app.adguard_client --save-sample   # writes samples/adguard_querylog.json, redacted
+```
+
+The sample replaces every address, domain, rule and provider detail, because
+a query log is browsing history.
+
+### DNS events
+
+Every `ADGUARD_POLL_SECONDS`, the adapter (`app/sources/adguard.py`) reads the
+query log back to where it stopped and turns it into events (`app/dns.py`).
+Only events and the device list are stored in SQLite, never the full log.
+The first poll is a baseline and raises no events.
+
+| Event | rule_id | level | Severity | When |
+|---|---|---|---|---|
+| dns_blocked_threat | 100210 | 8 | medium | Blocked by a malware, phishing, scam, stalkerware or cryptomining list, or by browsing security |
+| dns_blocked_risky | 100211 | 4 | low | Blocked by an abused-TLD, URL-shortener, dynamic-DNS or DNS-rebind list, a custom rule, or an unrecognised list |
+| dns_bypass_attempt | 100212 | 4 | low | Blocked by the encrypted DNS/VPN/Tor/proxy bypass list |
+| dns_new_client | 100201 | 7 | medium | An address the DNS server has not seen before |
+| dns_many_failures | 100220 | 7 | medium | 100 or more lookups of names that do not exist from one device within an hour |
+
+Which blocklist stopped a lookup is decided by keywords in the list's name
+(`LIST_CATEGORIES`); ad and tracker blocks are not events. The same device,
+site and event within an hour is one event with a count. Domain names are
+untrusted text: capped at 200 characters and stored as data only.
+
+Devices: AdGuard's named clients, plus any other address that asked
+something in the last 24 hours. **Name your AdGuard clients exactly as
+handleit shows the devices**: a DNS device with the same name as a Wazuh or
+Headwind device is the same device and is not listed twice. A device known
+only to DNS (a guest's phone, a TV) shows as `source: "DNS filter only"`,
+`kind: "unknown"`.
 
 ## Headwind MDM (Android)
 
@@ -321,6 +370,14 @@ stored, so it only works while `python -m app.ingester` runs.
   as data, but a small model can still be swayed by it. Because the AI cannot
   change severity or trigger any action, the worst case is a misleading
   explanation.
+- **DNS stops if AdGuard stops.** With Tailscale's "Override local DNS" on,
+  tailnet devices cannot open websites while the AdGuard containers are down.
+- **DNS devices are matched by name.** An AdGuard client must have exactly the
+  same name as the device in handleit, or the device appears twice. DNS events
+  are stored and counted but not yet shown on the device pages.
+- **DNS sees names, not content.** It shows which sites a device looked up,
+  not what it did there; a device using its own encrypted DNS (DoH) bypasses
+  it, which is why bypass attempts are recorded.
 - **Untrusted text.** Package names and versions come from the device and
   could contain attacker-chosen text. They are capped at 200 characters and
   stored only as data, never placed inside an AI instruction.
