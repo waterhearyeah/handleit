@@ -297,7 +297,7 @@ def test_dns_device_with_a_known_name_is_merged_into_it(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "_active", [Named("host", "DINO360VER"), Named("mobile", "samsung galaxy"), adguard])
 
     from app.devices import list_devices
-    devices = {d["name"]: d for d in list_devices()}
+    devices = {d["name"]: d for d in list_devices(now=NOW)}  # the test's clock, not today's
 
     assert list(devices) == ["DINO360VER", "samsung galaxy", "guest-tv.local"]
     phone = devices["samsung galaxy"]

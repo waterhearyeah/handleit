@@ -33,7 +33,7 @@ class DevicesUnavailable(RuntimeError):
     """Raised when every active source failed."""
 
 
-def list_devices() -> list[dict]:
+def list_devices(now: datetime | None = None) -> list[dict]:
     """Return the devices of every active source, in slot order (host, mobile, network).
 
     If a source is down its devices are left out and the reason is logged;
@@ -48,7 +48,7 @@ def list_devices() -> list[dict]:
     from app.sources.base import SourceUnavailable
     from app.sources.registry import active_sources
 
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)  # tests pass a fixed time
     sources = active_sources()
     devices, errors = [], []
     by_name: dict[str, dict] = {}  # devices that have their own agent or MDM, by name
