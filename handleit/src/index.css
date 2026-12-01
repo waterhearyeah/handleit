@@ -136,6 +136,9 @@ h2 { font-size: 16px; font-weight: 500; margin: 0 0 14px; }
   display: block;
 }
 .bubble-btn.static { cursor: default; }
+.node .bubble-btn { touch-action: none; } /* a finger drags the bubble instead of scrolling the page */
+.node .bubble-btn:active { cursor: grabbing; }
+.hint-action { text-align: center; margin: 8px 0 0; }
 .bubble-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 10px; }
 .bubble-btn:disabled { cursor: progress; }
 
