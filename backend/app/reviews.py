@@ -1,9 +1,13 @@
 """What the household decided about an alert after reading Llama's explanation.
 
 After the conclusion, the user picks one outcome for the pattern the
-explanation covers (one Wazuh rule on one device, or one posture event):
+explanation covers (one Wazuh rule on one device, or one posture event). A low
+or medium alert can also be hidden straight away with "Looks fine" on the
+device page, without answering the questions:
 
-- hidden:   moves off the device page to the Reviewed page. For a Wazuh rule,
+- hidden:   moves off the device page to the Reviewed page. A high alert hidden
+            after every step of its mitigation plan was ticked is "settled". For a group of
+            Wazuh alerts (a rule, or a vulnerable package: app/alert_groups.py),
             new alerts stay hidden too, unless they spike (see review_state).
 - watching: stays on the device page with a Watching tag.
 - flagged:  stays, pinned to the top with a Flagged tag, and shows the fixed
@@ -17,8 +21,9 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from app.explain import ExplainError, wazuh_time
-from app.recommendations import WORRIED_GET_HELP, WORRIED_STEPS, actions_for
+from app.alert_groups import group_title, is_alert_group, is_package_group, package_summary
+from app.explain import ExplainError, wazuh_time, what_you_can_do
+from app.recommendations import WORRIED_GET_HELP, WORRIED_STEPS
 from app.severity import severity_from_level
 
 OUTCOMES = ("hidden", "watching", "flagged")
@@ -29,49 +34,43 @@ BASELINE_DAYS = 7  # the daily average is taken over the 7 days before hiding
 HIGH_LEVEL = 12  # any new alert at this level or above always comes back
 
 
-def wazuh_pattern(key: str) -> tuple[str, str] | None:
-    """Return (agent id, rule id) for a Wazuh pattern key, or None for a posture event."""
-    source, _, rest = key.partition(":")
-    if source != "wazuh":
-        return None
-    agent_id, _, rule_id = rest.partition(":")
-    return agent_id, rule_id
-
-
 # ---- Saving decisions ----
 
 def save_review(conn: sqlite3.Connection, device: dict, explanation_id: int, outcome: str,
-                now: datetime | None = None) -> dict:
-    """Store the user's outcome for an explained pattern and return the review."""
+                now: datetime | None = None, quick: bool = False, settled: bool = False) -> dict:
+    """Store the user's outcome for an explained pattern and return the review.
+
+    `quick` is the device page's "Looks fine" button: it may hide an alert
+    without answering the questions (the caller refuses high alerts).
+    `settled` marks a hidden alert whose mitigation plan was finished (the caller checks the steps).
+    """
     now = now or datetime.now(timezone.utc)
     if outcome not in OUTCOMES:
         raise ExplainError(f"Outcome must be one of: {', '.join(OUTCOMES)}")
     expl = conn.execute("SELECT * FROM explanations WHERE id = ?", (explanation_id,)).fetchone()
     if expl is None or expl["device_id"] != device["id"]:
         raise ExplainError(f"No explanation {explanation_id} for device {device['id']}", 404)
-    if not expl["conclusion_json"]:
+    if not expl["conclusion_json"] and not (quick and outcome == "hidden"):
         raise ExplainError("Answer Llama's questions and get a conclusion before choosing an outcome")
 
     covered_until = daily_average = None
-    pattern = wazuh_pattern(expl["cache_key"])
-    if pattern:
-        agent_id, rule_id = pattern
+    if is_alert_group(expl["cache_key"]):
         covered_until, recent = conn.execute(
-            "SELECT MAX(timestamp), SUM(timestamp >= ?) FROM alerts WHERE agent_id = ? AND rule_id = ?",
-            (wazuh_time(now - timedelta(days=BASELINE_DAYS)), agent_id, rule_id),
+            "SELECT MAX(timestamp), SUM(timestamp >= ?) FROM alerts WHERE group_key = ?",
+            (wazuh_time(now - timedelta(days=BASELINE_DAYS)), expl["cache_key"]),
         ).fetchone()
         daily_average = (recent or 0) / BASELINE_DAYS
     with conn:
         # Update in place, so the review keeps its id when the decision changes.
         conn.execute(
             "INSERT INTO reviews (pattern_key, device_id, device_name, explanation_id, outcome, "
-            "reviewed_at, covered_until, daily_average) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "reviewed_at, covered_until, daily_average, settled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (pattern_key) DO UPDATE SET device_name = excluded.device_name, "
             "explanation_id = excluded.explanation_id, outcome = excluded.outcome, "
             "reviewed_at = excluded.reviewed_at, covered_until = excluded.covered_until, "
-            "daily_average = excluded.daily_average",
+            "daily_average = excluded.daily_average, settled = excluded.settled",
             (expl["cache_key"], device["id"], device.get("name") or device["id"], explanation_id,
-             outcome, now.isoformat(), covered_until, daily_average),
+             outcome, now.isoformat(), covered_until, daily_average, int(settled and outcome == "hidden")),
         )
     review_id = conn.execute(
         "SELECT id FROM reviews WHERE pattern_key = ?", (expl["cache_key"],)
@@ -90,29 +89,41 @@ def delete_review(conn: sqlite3.Connection, review_id: int) -> None:
 # ---- Current state ----
 
 def review_state(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> dict:
-    """A review's current status and, for a Wazuh rule, how many new alerts arrived since.
+    """A review's current status and, for a group of Wazuh alerts, what arrived since.
 
-    A hidden Wazuh rule comes back ("came_back") when, in the last 24 hours,
-    more new alerts arrived than SPIKE_FACTOR x its daily average before hiding,
-    or when any new alert is at HIGH_LEVEL or above. A rule that was rare before
+    A hidden rule comes back ("came_back") when, in the last 24 hours, more new
+    alerts arrived than SPIKE_FACTOR x its daily average before hiding, or when
+    any new alert is at HIGH_LEVEL or above. A rule that was rare before
     (average near 0) therefore comes back on its very next alert.
+
+    A hidden vulnerable package counts new CVEs instead of alerts, because
+    Wazuh re-reports the CVEs it already knows on every scan. It comes back when
+    a new CVE is at HIGH_LEVEL or above; there is no spike rule for it.
     """
-    state = {"status": row["outcome"], "newSince": None, "newLast24h": None, "comesBackAbove": None}
-    pattern = wazuh_pattern(row["pattern_key"])
-    if pattern is None:
-        return state  # a posture event: hiding covers that one event only
-    agent_id, rule_id = pattern
-    new_since, new_24h, top_level = conn.execute(
-        "SELECT COUNT(*), SUM(timestamp >= ?), MAX(rule_level) FROM alerts "
-        "WHERE agent_id = ? AND rule_id = ? AND timestamp > ?",
-        (wazuh_time(now - timedelta(hours=24)), agent_id, rule_id, row["covered_until"] or ""),
-    ).fetchone()
+    state = {"status": row["outcome"], "newSince": None, "newLast24h": None, "comesBackAbove": None,
+             "newUnit": None}
+    key = row["pattern_key"]
+    if not is_alert_group(key):
+        return state  # a posture or DNS event: hiding covers that one event only
+    since, day_ago = row["covered_until"] or "", wazuh_time(now - timedelta(hours=24))
+    if is_package_group(key):
+        new_since, new_24h, top_level = conn.execute(
+            "SELECT COUNT(*), SUM(first >= ?), MAX(level) FROM (SELECT MIN(timestamp) AS first, "
+            "MAX(rule_level) AS level FROM alerts WHERE group_key = ? GROUP BY cve HAVING MIN(timestamp) > ?)",
+            (day_ago, key, since),
+        ).fetchone()
+        threshold, unit = None, "vulnerabilities"
+    else:
+        new_since, new_24h, top_level = conn.execute(
+            "SELECT COUNT(*), SUM(timestamp >= ?), MAX(rule_level) FROM alerts WHERE group_key = ? AND timestamp > ?",
+            (day_ago, key, since),
+        ).fetchone()
+        threshold, unit = SPIKE_FACTOR * (row["daily_average"] or 0), "alerts"
     new_24h = new_24h or 0
-    threshold = SPIKE_FACTOR * (row["daily_average"] or 0)
-    state.update(newSince=new_since, newLast24h=new_24h)
+    state.update(newSince=new_since, newLast24h=new_24h, newUnit=unit)
     if row["outcome"] == "hidden":
-        state["comesBackAbove"] = round(threshold, 1)
-        if new_24h > threshold or (top_level or 0) >= HIGH_LEVEL:
+        state["comesBackAbove"] = None if threshold is None else round(threshold, 1)
+        if (threshold is not None and new_24h > threshold) or (top_level or 0) >= HIGH_LEVEL:
             state["status"] = "came_back"
     return state
 
@@ -191,17 +202,19 @@ def _entry(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> dict:
         "deviceName": row["device_name"],
         **item,
         "outcome": row["outcome"],
+        "settled": bool(row["settled"]),  # hidden after the whole mitigation plan was done
         "status": state["status"],
         "reviewedAt": row["reviewed_at"],
         "newSince": state["newSince"],
         "newLast24h": state["newLast24h"],
         "comesBackAbove": state["comesBackAbove"],
+        "newUnit": state["newUnit"],  # "alerts", or "vulnerabilities" for a package (new CVEs)
         "explanationId": expl["id"],
         "itemId": expl["item_id"],
         "questions": explanation["questions"],
         "answers": json.loads(expl["answers_json"]) if expl["answers_json"] else None,
         "conclusion": {"summary": conclusion["summary"]} if conclusion else None,
-        "whatYouCanDo": actions_for(item["ruleId"]),  # fixed list, not the AI's
+        "whatYouCanDo": what_you_can_do(item["ruleId"], conclusion, item["severity"])[0],  # fixed wording
         "worriedSteps": (
             {"steps": WORRIED_STEPS, "getHelp": WORRIED_GET_HELP} if row["outcome"] == "flagged" else None
         ),
@@ -210,15 +223,14 @@ def _entry(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> dict:
 
 def _item_summary(conn: sqlite3.Connection, key: str, item_id: str) -> dict:
     """Source, rule, description and severity of what was reviewed."""
-    pattern = wazuh_pattern(key)
-    if pattern:
-        agent_id, rule_id = pattern
-        row = conn.execute(
-            "SELECT rule_level AS level, rule_description AS description FROM alerts "
-            "WHERE agent_id = ? AND rule_id = ? ORDER BY timestamp DESC LIMIT 1",
-            (agent_id, rule_id),
-        ).fetchone()
-        source = "Wazuh"
+    if is_alert_group(key):
+        query = "SELECT rule_id, rule_level AS level, rule_description AS description FROM alerts WHERE "
+        row = conn.execute(query + "group_key = ? ORDER BY rule_level DESC, timestamp DESC LIMIT 1", (key,)).fetchone()
+        if row is None:  # a review of a CVE rule from before vulnerabilities were grouped by package
+            row = conn.execute(query + "wazuh_alert_id = ?", (item_id,)).fetchone()
+        source, rule_id = "Wazuh", row["rule_id"]
+        if is_package_group(key):
+            row = {**dict(row), "description": group_title(package_summary(conn, key))}
     elif key.startswith("dns:"):
         row = conn.execute(
             "SELECT rule_id, level, summary AS description FROM dns_events WHERE id = ?", (item_id,)

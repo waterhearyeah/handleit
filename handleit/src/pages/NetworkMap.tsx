@@ -3,8 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import houseImg from '../assets/devices/house.png'
 import { DeviceNode } from '../components/DeviceNode'
+import { MitigationArrows } from '../components/MitigationArrows'
 import { ThemeSwitch } from '../components/ThemeSwitch'
 import { HOME, type Device } from '../data/devices'
+import { useHighAlerts } from '../data/mitigation'
 import { useDevices } from '../data/useDevices'
 
 const HOUSE_POS = { x: 50, y: 50 }
@@ -50,6 +52,12 @@ export function NetworkMap() {
   const [hovered, setHovered] = useState<string | null>(null)
   const [bursting, setBursting] = useState<string | null>(null)
   const [mapRef, { w, h }] = useSize<HTMLDivElement>()
+  const { alarms } = useHighAlerts()
+  // One rule for every device: a high item on the Mitigation page that raises the alarm (Wazuh, Headwind
+  // or DNS) gives the device a red glow and an arrow. A DNS alarm belongs to the device with that networkId.
+  const alarmIds = new Set(alarms.map((a) => a.deviceId))
+  const highRiskIds = devices.filter((d) => alarmIds.has(d.id) || (d.networkId !== null && alarmIds.has(d.networkId)))
+    .map((d) => d.id)
   const [layout, setLayout] = useState<Record<string, Point>>(loadLayout)
   const timer = useRef<number | undefined>(undefined)
 
@@ -165,6 +173,7 @@ export function NetworkMap() {
               size={bubble}
               hovered={hovered === d.id}
               bursting={bursting === d.id}
+              highRisk={highRiskIds.includes(d.id)}
               onHover={(id) => !bursting && setHovered(id)}
               onSelect={select}
             />
@@ -187,6 +196,8 @@ export function NetworkMap() {
           <button type="button" className="btn small" onClick={resetLayout}>Reset layout</button>
         </p>
       )}
+
+      <MitigationArrows deviceIds={highRiskIds} />
 
       <footer className="pagefoot">
         <span>

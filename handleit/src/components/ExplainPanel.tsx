@@ -80,6 +80,15 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
   const { facts, explanation, conclusion } = data
   const answered = data.answers !== null
   const explanationId = data.id // null for a fallback, which cannot be answered or reviewed
+  const actions = (
+    <>
+      <h3>What you can do</h3>
+      <ul>{explanation.whatYouCanDo.map((s, i) => <li key={i}>{s}</li>)}</ul>
+      {explanation.whatYouCanDoBasis === 'answers' && (
+        <p className="muted small">Chosen for your answers from a fixed list of safe actions.</p>
+      )}
+    </>
+  )
 
   return (
     <div className="explain" aria-live="polite">
@@ -90,6 +99,12 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
         {facts.countOtherDevices7d ? ` · ${facts.countOtherDevices7d}× on other devices this week` : ''}
         {' '}· last {shortDate(facts.lastSeen)}
       </p>
+      {facts.vulnerabilities && (
+        <p className="mono small muted">
+          One package, {facts.vulnerabilities.total} known vulnerabilities: {facts.vulnerabilities.high} high,{' '}
+          {facts.vulnerabilities.medium} medium, {facts.vulnerabilities.low} low
+        </p>
+      )}
       {data.fallback && <p className="fallback-note">AI unavailable, showing a standard explanation.</p>}
 
       <h3>What happened</h3>
@@ -98,8 +113,8 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
       <h3>Why it matters</h3>
       <p>{explanation.whyItMatters}</p>
 
-      <h3>What you can do</h3>
-      <ul>{explanation.whatYouCanDo.map((s, i) => <li key={i}>{s}</li>)}</ul>
+      {/* Before the answers the actions sit here; after them, below the conclusion they follow from. */}
+      {!conclusion && actions}
 
       {explanation.possibleReasons.length > 0 && (
         <>
@@ -145,7 +160,12 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
       {conclusion && (
         <>
           <h3>Conclusion from your answers</h3>
+          {conclusion.mostLikely && <p><strong>Most likely:</strong> {conclusion.mostLikely}</p>}
+          {conclusion.ruledOut.length > 0 && (
+            <p className="muted small">Ruled out by your answers: {conclusion.ruledOut.join(' · ')}</p>
+          )}
           <p>{conclusion.summary}</p>
+          {actions}
         </>
       )}
 
@@ -154,6 +174,7 @@ export function ExplainPanel({ deviceId, itemId, onReviewed }: {
           explanationId={explanationId}
           review={data.review}
           deviceId={deviceId}
+          similar={facts.vulnerabilities?.total ?? 0}
           onChange={(review) => {
             setData({ ...data, review })
             onReviewed?.(review)

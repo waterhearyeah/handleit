@@ -18,12 +18,23 @@ OS_PSEUDO_PACKAGE = "android"  # Headwind lists the OS as an "app"; tracked as a
 
 # event type -> (rule_id, level, summary template). The one place severity is set.
 RULES = {
-    "app_installed":      ("100101", 5, "New app installed: {package}"),
-    "app_removed":        ("100102", 3, "App removed: {package}"),
-    "app_updated":        ("100103", 3, "App updated: {package} {old} → {new}"),
-    "os_version_changed": ("100110", 5, "Android version changed: {old} → {new}"),
-    "device_offline":     ("100130", 7, "Device has not synced for over {minutes} minutes"),
-    "device_online":      ("100131", 3, "Device is syncing again"),
+    "app_installed":           ("100101", 5, "New app installed: {package}"),
+    "app_installed_malicious": ("100150", 12, "Malicious app installed: {package}"),
+    "app_removed":             ("100102", 3, "App removed: {package}"),
+    "app_updated":             ("100103", 3, "App updated: {package} {old} → {new}"),
+    "os_version_changed":      ("100110", 5, "Android version changed: {old} → {new}"),
+    "device_offline":          ("100130", 7, "Device has not synced for over {minutes} minutes"),
+    "device_online":           ("100131", 3, "Device is syncing again"),
+}
+
+# Package names of known Android RATs / pentest payloads. A newly-installed
+# package here is treated as a compromise, not a routine install, so it is
+# raised at level 12 (high) by app_installed_malicious instead of level 5.
+MALICIOUS_PACKAGES = {
+    "com.metasploit.stage",      # msfvenom android/meterpreter (default package)
+    "ahmyth.mine.king.ahmyth",   # AhMyth RAT (default package)
+    # Add others you test with (SpyNote, AndroRAT, DroidJack, ...). Their
+    # package names vary by build, so confirm each from Headwind's app list.
 }
 
 
@@ -76,7 +87,8 @@ def diff(old: dict | None, new: dict, offline_minutes: int) -> list[dict]:
     old_apps, new_apps = old.get("apps"), new.get("apps")
     if old_apps is not None and new_apps is not None:
         for pkg in sorted(new_apps.keys() - old_apps.keys()):
-            events.append(event("app_installed", package=pkg, version=new_apps[pkg]))
+            kind = "app_installed_malicious" if pkg in MALICIOUS_PACKAGES else "app_installed"
+            events.append(event(kind, package=pkg, version=new_apps[pkg]))
         for pkg in sorted(old_apps.keys() - new_apps.keys()):
             events.append(event("app_removed", package=pkg, version=old_apps[pkg]))
         for pkg in sorted(old_apps.keys() & new_apps.keys()):

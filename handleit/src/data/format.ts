@@ -20,14 +20,20 @@ export function useElapsed(running: boolean): number {
   return seconds
 }
 
-/** When a hidden Wazuh rule comes back, in words; `null` for anything else. */
+/** When a hidden Wazuh rule or vulnerable package comes back, in words; `null` for anything else. */
 export function comesBackText(review: {
   status: string
   outcome: string
   newSince: number | null
   newLast24h: number | null
   comesBackAbove: number | null
+  newUnit?: 'alerts' | 'vulnerabilities' | null
 }): string | null {
+  if (review.outcome === 'hidden' && review.newUnit === 'vulnerabilities') {
+    if (review.status === 'came_back') return 'It came back: a new high-severity vulnerability was found in this package.'
+    const n = review.newSince ?? 0
+    return `${n} new vulnerabilit${n === 1 ? 'y' : 'ies'} since you hid it. It comes back on any new high-severity one.`
+  }
   if (review.outcome !== 'hidden' || review.comesBackAbove === null) return null
   if (review.status === 'came_back') {
     return `It came back: ${review.newLast24h} new in the last 24 hours, more than its usual pattern allows.`

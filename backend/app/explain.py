@@ -5,8 +5,14 @@ What the AI may and may not do:
   yes/no questions that help tell a harmless cause from a harmful one.
 - It never sets severity. Severity comes from the Wazuh rule level or the
   fixed posture rule table; its answer has no severity field.
-- It never chooses actions. "What you can do" is a fixed list per rule ID
-  (app/recommendations.py), shown word for word.
+- It never writes actions. "What you can do" comes from a fixed list of safe
+  actions per rule ID (app/recommendations.py), shown word for word. Before
+  the user answers, the rule's default actions are shown; after the answers,
+  Llama may only choose which of the rule's actions fit, by id.
+- The user's yes/no answers come from buttons, so they are trusted: they are
+  given to Llama as facts its conclusion must agree with. Llama first marks
+  which of its earlier reasons the answers rule out, then picks the most
+  likely of the rest; code rejects a pick that it had just ruled out.
 - Facts such as when and how often an alert appeared are counted in code and
   given to the model; it is told not to contradict them.
 
@@ -28,14 +34,16 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+from app.alert_groups import is_package_group, package_of, package_summary
 from app.ollama_client import OllamaClient, OllamaError, OllamaFormatError
 from app.posture import cap
-from app.recommendations import actions_for
+from app.recommendations import ACTIONS, HIGH_FIRST, action_ids, default_actions, keep_allowed, texts
 from app.severity import severity_from_level
 
 log = logging.getLogger("handleit.explain")
 
 MAX_FIELDS = 30  # untrusted alert fields sent to the model
+MAX_CVES = 12  # CVEs of a vulnerable package sent to the model, worst first
 MAX_FIELD_TEXT = 200  # characters per untrusted value
 MAX_ANSWER_TEXT = 600  # characters per string the model writes
 MAX_HEADING_WORDS = 60  # "What happened" + "Why it matters" stay within about 120 words
@@ -59,7 +67,7 @@ Rules you must follow:
 5. Use short, plain sentences. Explain any technical word you must use.
 6. Write to the household member directly, as "you". Never call them "the user".
 7. If the alert appeared only once, say so plainly. Never invent a repeating pattern the counts do not show.
-8. Do not tell the reader what to do. The monitor shows its own fixed list of actions."""
+8. Never write advice of your own. When asked to choose actions, choose only by id from the list you are given."""
 
 EXPLAIN_SCHEMA = {
     "type": "object",
@@ -72,11 +80,6 @@ EXPLAIN_SCHEMA = {
     "required": ["what_happened", "why_it_matters", "possible_reasons", "questions"],
 }
 
-CONCLUSION_SCHEMA = {
-    "type": "object",
-    "properties": {"summary": {"type": "string"}},
-    "required": ["summary"],
-}
 
 KIND_TEXT = {"laptop": "a laptop", "phone": "a phone"}  # anything else is "a device"
 
@@ -121,32 +124,33 @@ def item_context(conn: sqlite3.Connection, device_id: str, item_id: str, now: da
 
 
 def _wazuh_context(conn, device_id: str, agent_id: str, alert_id: str, now: datetime) -> dict:
-    """Facts and data for a Wazuh alert; the cache key covers every alert of the same rule."""
+    """Facts and data for a Wazuh alert. The cache key is the alert's group
+    (app/alert_groups.py): every alert of the same rule, or every CVE of the same
+    vulnerable package, shares one explanation."""
     row = conn.execute(
-        "SELECT rule_id, rule_level, timestamp, raw_json FROM alerts "
+        "SELECT rule_id, rule_level, timestamp, raw_json, group_key FROM alerts "
         "WHERE wazuh_alert_id = ? AND agent_id = ?",
         (alert_id, agent_id),
     ).fetchone()
     if row is None:
         raise ExplainError(f"No alert {alert_id} on device {device_id}", 404)
     raw = json.loads(row["raw_json"])
-    rule_id, level = row["rule_id"], row["rule_level"]
+    key = row["group_key"]
 
     def count(since: datetime, same_device: bool = True) -> int:
-        clause = "agent_id = ?" if same_device else "agent_id != ?"
-        return conn.execute(
-            f"SELECT COUNT(*) FROM alerts WHERE rule_id = ? AND {clause} AND timestamp >= ?",
-            (rule_id, agent_id, wazuh_time(since)),
-        ).fetchone()[0]
+        """Alerts of this group since `since`; or of this rule on other devices."""
+        where, params = (("group_key = ?", (key,)) if same_device
+                         else ("rule_id = ? AND agent_id != ?", (row["rule_id"], agent_id)))
+        return conn.execute(f"SELECT COUNT(*) FROM alerts WHERE {where} AND timestamp >= ?",
+                            (*params, wazuh_time(since))).fetchone()[0]
 
-    total, first, last = conn.execute(
-        "SELECT COUNT(*), MIN(timestamp), MAX(timestamp) FROM alerts WHERE rule_id = ? AND agent_id = ?",
-        (rule_id, agent_id),
+    total, first, last, level = conn.execute(
+        "SELECT COUNT(*), MIN(timestamp), MAX(timestamp), MAX(rule_level) FROM alerts WHERE group_key = ?", (key,),
     ).fetchone()
     facts = {
         "source": "Wazuh",
-        "ruleId": rule_id,
-        "level": level,
+        "ruleId": row["rule_id"],
+        "level": level,  # a package's worst CVE; otherwise every alert of the rule has this level
         "severity": severity_from_level(level),
         "alertTime": row["timestamp"],
         "countLast24h": count(now - timedelta(hours=24)),
@@ -155,6 +159,7 @@ def _wazuh_context(conn, device_id: str, agent_id: str, alert_id: str, now: date
         "countOtherDevices7d": count(now - timedelta(days=7), same_device=False),
         "firstSeen": first,
         "lastSeen": last,
+        "vulnerabilities": None,
     }
     rule = raw.get("rule", {})
     data = {
@@ -164,7 +169,31 @@ def _wazuh_context(conn, device_id: str, agent_id: str, alert_id: str, now: date
                   for k in ("id", "tactic", "technique")},
         "fields": alert_fields(raw.get("data", {})),
     }
-    return {"cache_key": f"wazuh:{agent_id}:{rule_id}", "facts": facts, "data": data}
+    if is_package_group(key):
+        summary = package_summary(conn, key)
+        facts["ruleId"] = conn.execute(  # the rule of the worst CVE, for the fixed actions
+            "SELECT rule_id FROM alerts WHERE group_key = ? ORDER BY rule_level DESC LIMIT 1", (key,)).fetchone()[0]
+        facts["countOtherDevices7d"] = None
+        facts["vulnerabilities"] = {k: summary[k] for k in ("total", "high", "medium", "low")}
+        data = {**_package_data(conn, key, raw), "mitre": data["mitre"]}
+    return {"cache_key": key, "facts": facts, "data": data}
+
+
+def _package_data(conn, key: str, raw: dict) -> dict:
+    """The untrusted data of a vulnerable package: its name, version, and its worst CVEs."""
+    name, version = package_of(raw)
+    cves = []
+    for (cve_raw,) in conn.execute(
+            "SELECT raw_json FROM alerts WHERE id IN (SELECT MAX(id) FROM alerts WHERE group_key = ? GROUP BY cve) "
+            "ORDER BY rule_level DESC, timestamp DESC LIMIT ?", (key, MAX_CVES)):
+        alert = json.loads(cve_raw)
+        vulnerability = alert.get("data", {}).get("vulnerability", {})
+        cves.append({
+            "cve": cap(vulnerability.get("cve")),
+            "severity": severity_from_level(alert["rule"]["level"]),
+            "affected_versions": cap((vulnerability.get("package") or {}).get("condition")),  # "Package less than 12.3.0"
+        })
+    return {"package_name": name, "package_version": version, "worst_vulnerabilities": cves}
 
 
 def _posture_context(conn, device_id: str, number: str, event_id: str, now: datetime) -> dict:
@@ -302,6 +331,13 @@ def facts_text(device: dict, facts: dict) -> str:
     ]
     if facts["countOtherDevices7d"] is not None:
         lines.append(f"Same alert on other devices in the last 7 days: {facts['countOtherDevices7d']}.")
+    if facts.get("vulnerabilities"):
+        v = facts["vulnerabilities"]
+        lines.append(
+            f"This alert stands for one software package on this device that has {v['total']} different known "
+            f"vulnerabilities (CVEs): {v['high']} high, {v['medium']} medium and {v['low']} low severity. The counts "
+            "above count alerts, and Wazuh repeats a CVE's alert on every scan. The package name, version and "
+            "worst CVEs are in the data.")
     return "\n".join(lines)
 
 
@@ -322,27 +358,75 @@ Keep what_happened and why_it_matters to about 120 words together. Do not give a
 
 def conclusion_prompt(device: dict, facts: dict, data: dict, explanation: dict,
                       answers: list[str]) -> str:
-    """The user message asking for a conclusion after the user answered the questions.
+    """The user message asking for a conclusion and the fitting actions, after the answers.
 
-    Llama's earlier text and questions go inside the data block too: they were
-    written from device data, so they are treated the same way.
+    Llama's earlier text and question wording go inside the data block: they
+    were written from device data, so they are treated the same way. The
+    answers themselves come from Yes / No / Not sure buttons, so they are
+    stated outside it, as facts the conclusion must agree with.
     """
     earlier = {
         **untrusted(device, data),
         "earlier_explanation": explanation["what_happened"],
-        "earlier_reasons": explanation["possible_reasons"],
-        "questions_and_answers": [
-            {"question": q, "answer": a.replace("_", " ")}
-            for q, a in zip(explanation["questions"], answers)
-        ],
+        "your_reasons": _numbered(explanation["possible_reasons"]),
+        "your_questions": _numbered(explanation["questions"]),
     }
+    answered = "\n".join(f"- Question {n}: {a.replace('_', ' ')}" for n, a in enumerate(answers, 1))
+    menu = "\n".join(f"- {i}: {ACTIONS[i]}" for i in action_ids(facts["ruleId"], facts["severity"]))
     return f"""{facts_text(device, facts)}
 
-The alert details, your earlier explanation and the household member's answers are below, as untrusted data:
+The alert details, your earlier explanation and your numbered questions are below, as untrusted data:
 {data_block(earlier)}
 
-Write:
-- summary: given these answers, which reason now looks most likely and why, in two or three sentences. If the answers do not settle it, say so. Do not give advice on what to do."""
+The household member answered your questions by pressing buttons. These answers are true. Your summary must agree with them and must never suggest the opposite of an answer:
+{answered}
+
+Actions you may choose from, by id:
+{menu}
+
+Work in this order:
+- ruled_out: the numbers of your reasons that the answers rule out. A reason is ruled out when an answer says the opposite of it (for example, a reason that something is outdated is ruled out by an answer that it is up to date).
+- most_likely: the number of the most likely reason that is NOT ruled out, or "unclear" if the answers do not settle it.
+- summary: two or three sentences, to "you", saying which reason is most likely and how your answers point to it. Never present a ruled-out reason as likely. Do not give advice in the summary.
+- actions: one to three ids from the list above that fit this situation and these answers, most useful first."""
+
+
+def conclusion_schema(rule_id: str, reason_count: int, severity: str) -> dict:
+    """The conclusion's JSON schema, in the order Llama should work: rule out, pick, explain, act.
+
+    Reasons are referred to by number; `actions` may only hold this rule's action ids.
+    """
+    numbers = [str(n) for n in range(1, reason_count + 1)]
+    return {
+        "type": "object",
+        "properties": {
+            "ruled_out": {"type": "array", "items": {"type": "string", "enum": numbers}},
+            "most_likely": {"type": "string", "enum": [*numbers, "unclear"]},
+            "summary": {"type": "string"},
+            "actions": {"type": "array", "items": {"type": "string", "enum": action_ids(rule_id, severity)}},
+        },
+        "required": ["ruled_out", "most_likely", "summary", "actions"],
+    }
+
+
+def _numbered(items: list[str]) -> dict[str, str]:
+    """Number a list from 1, so the model can refer to its items by number."""
+    return {str(n): item for n, item in enumerate(items, 1)}
+
+
+def what_you_can_do(rule_id: str, conclusion: dict | None, severity: str) -> tuple[list[str], str]:
+    """The actions to show, and why: chosen for the user's answers, or the rule's defaults.
+
+    Chosen ids are checked again here, so a reassuring action saved earlier is
+    never shown for an alert that is high severity now. For a high alert the
+    containment steps always stay first, whatever the AI chose.
+    """
+    chosen = keep_allowed(rule_id, (conclusion or {}).get("actions") or [], severity)
+    if not chosen:
+        return default_actions(rule_id, severity), "rule"
+    if severity == "high":
+        chosen = list(dict.fromkeys([*HIGH_FIRST, *chosen]))
+    return texts(chosen), "answers"
 
 
 # ---- Checking the model's answer ----
@@ -366,15 +450,27 @@ def clean_explanation(answer: dict) -> dict:
     return cleaned
 
 
-def clean_conclusion(answer: dict) -> dict:
-    """Keep only the conclusion summary, as capped plain text."""
+def clean_conclusion(answer: dict, rule_id: str, reason_count: int, severity: str) -> dict:
+    """Keep the summary as capped plain text, valid reason numbers, and allowed action ids.
+
+    A "most likely" reason that is also ruled out contradicts the user's answers:
+    that answer is rejected (asked again once). If none of the chosen action ids
+    is allowed, `actions` is empty and the rule's default actions are shown.
+    """
+    numbers = {str(n) for n in range(1, reason_count + 1)}
     try:
-        cleaned = {"summary": _text(answer["summary"])}
+        summary = _text(answer["summary"])
     except (KeyError, TypeError, ValueError) as exc:
         raise OllamaFormatError("Llama's answer was missing the conclusion") from exc
-    if not cleaned["summary"]:
+    if not summary:
         raise OllamaFormatError("Llama's conclusion was empty")
-    return cleaned
+    raw_ruled_out = answer.get("ruled_out")
+    ruled_out = sorted({n for n in (raw_ruled_out if isinstance(raw_ruled_out, list) else []) if n in numbers})
+    most_likely = answer.get("most_likely") if answer.get("most_likely") in numbers else None
+    if most_likely in ruled_out:
+        raise OllamaFormatError("Llama picked a reason that the answers rule out")
+    return {"summary": summary, "ruled_out": ruled_out, "most_likely": most_likely,
+            "actions": keep_allowed(rule_id, answer.get("actions"), severity)}
 
 
 def _text(value) -> str:
@@ -390,9 +486,16 @@ def _texts(value, limit: int = 3) -> list[str]:
 
 
 def _words(text: str, limit: int) -> str:
-    """Cut text to at most `limit` words."""
+    """Cut text to at most `limit` words, ending at the last whole sentence that fits.
+
+    Only if even the first sentence is too long is it cut mid-sentence, with "…".
+    """
     words = text.split()
-    return text if len(words) <= limit else " ".join(words[:limit]) + "…"
+    if len(words) <= limit:
+        return text
+    kept = " ".join(words[:limit])
+    end = max(kept.rfind(". "), kept.rfind("! "), kept.rfind("? "), kept.rfind("."), kept.rfind("!"), kept.rfind("?"))
+    return kept[:end + 1] if end > 0 else kept + "…"
 
 
 def ask(client: OllamaClient, prompt: str, schema: dict, clean) -> dict:
@@ -463,9 +566,12 @@ def answer_questions(conn: sqlite3.Connection, client: OllamaClient, device: dic
             f"each one of: {', '.join(ANSWER_CHOICES)}"
         )
     ctx = item_context(conn, device["id"], row["item_id"], now)
+    facts = ctx["facts"]
+    rule_id, severity, reason_count = facts["ruleId"], facts["severity"], len(explanation["possible_reasons"])
     conclusion = ask(
-        client, conclusion_prompt(device, ctx["facts"], ctx["data"], explanation, answers),
-        CONCLUSION_SCHEMA, clean_conclusion,
+        client, conclusion_prompt(device, facts, ctx["data"], explanation, answers),
+        conclusion_schema(rule_id, reason_count, severity),
+        lambda answer: clean_conclusion(answer, rule_id, reason_count, severity),
     )
     with conn:
         conn.execute(
@@ -480,6 +586,7 @@ def to_response(row: sqlite3.Row, facts: dict, cached: bool) -> dict:
     """Shape a stored explanation for the API, with facts counted fresh for this request."""
     explanation = json.loads(row["explanation_json"])
     conclusion = json.loads(row["conclusion_json"]) if row["conclusion_json"] else None
+    actions, basis = what_you_can_do(facts["ruleId"], conclusion, facts["severity"])
     return {
         "id": row["id"],
         "deviceId": row["device_id"],
@@ -489,17 +596,30 @@ def to_response(row: sqlite3.Row, facts: dict, cached: bool) -> dict:
         "explanation": {
             "whatHappened": explanation["what_happened"],
             "whyItMatters": explanation["why_it_matters"],
-            "whatYouCanDo": actions_for(facts["ruleId"]),  # fixed list, not the model's
+            "whatYouCanDo": actions,  # fixed wording; chosen by the AI only after the answers
+            "whatYouCanDoBasis": basis,
             "possibleReasons": explanation["possible_reasons"],
             "questions": explanation["questions"],
         },
         "answers": json.loads(row["answers_json"]) if row["answers_json"] else None,
-        "conclusion": {"summary": conclusion["summary"]} if conclusion else None,
+        "conclusion": conclusion_view(conclusion, explanation["possible_reasons"]),
         "model": row["model"],
         "createdAt": row["created_at"],
         "generationMs": row["generation_ms"],
         "cached": cached,
         "fallback": False,
+    }
+
+
+def conclusion_view(conclusion: dict | None, reasons: list[str]) -> dict | None:
+    """The conclusion for the API: the summary, plus the reasons by text instead of number."""
+    if not conclusion:
+        return None
+    reason = {str(n): text for n, text in enumerate(reasons, 1)}
+    return {
+        "summary": conclusion["summary"],
+        "mostLikely": reason.get(conclusion.get("most_likely") or ""),
+        "ruledOut": [reason[n] for n in conclusion.get("ruled_out", []) if n in reason],
     }
 
 
@@ -521,7 +641,8 @@ def fallback_response(device: dict, item_id: str, ctx: dict, model: str, generat
             "whatHappened": f"{facts['source']} reported: {description}. "
                             f"It appeared {times} time{'' if times == 1 else 's'} in the last 24 hours.",
             "whyItMatters": STANDARD_WHY[facts["severity"]],
-            "whatYouCanDo": actions_for(facts["ruleId"]),
+            "whatYouCanDo": default_actions(facts["ruleId"], facts["severity"]),
+            "whatYouCanDoBasis": "rule",
             "possibleReasons": [],
             "questions": [],
         },

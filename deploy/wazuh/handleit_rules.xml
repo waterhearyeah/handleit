@@ -1,0 +1,106 @@
+<!--
+  handleit custom Wazuh rules (goes on the Wazuh MANAGER).
+  Installed by install-rules.ps1 as /var/ossec/etc/rules/handleit_rules.xml (see README.md).
+
+  Levels map to handleit severity: level <= 6 low, 7-11 medium, >= 12 high.
+  How Wazuh picks a rule: it tries a parent's child rules in order and takes the FIRST
+  match, and these rules load last. So each rule hangs (if_sid) under the built-in rule
+  the event really reaches. rule-tests.py proves it with sample events.
+  Already high in Wazuh without these: 60154 (added to Administrators),
+  92650 (PsExec-style service) and 62123 (Defender found malware).
+  Rule ids 100300-100399 are handleit's own.
+-->
+
+<group name="handleit,windows,">
+
+  <!-- Brute-force SUCCESS: a remote logon (4624) from an IP that just had 8+ failed
+       logons (built-in 60204) within 5 minutes. Wazuh alone only flags the failures.
+       92651 = remote logon from an IP; 92652 = the same with NTLM; 92653 = over RDP. -->
+  <rule id="100300" level="12" timeframe="300">
+    <if_sid>92651, 92652, 92653</if_sid>
+    <if_matched_sid>60204</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <description>Brute-force success: logon from an IP with many recent failed logons</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_success,</group>
+  </rule>
+
+  <!-- Security log CLEARED (1102): hiding tracks. Built-ins 60117/63103 are level 9/5. -->
+  <rule id="100310" level="13">
+    <if_sid>60117, 63103</if_sid>
+    <description>Windows Security event log was cleared: possible anti-forensics</description>
+    <mitre><id>T1070.001</id></mitre>
+  </rule>
+
+  <!-- NEW SERVICE (7045) from anywhere else than the Windows folder (that case is 92650).
+       Built-in 61138 is level 5. -->
+  <rule id="100320" level="12">
+    <if_sid>61138</if_sid>
+    <description>New Windows service installed: possible remote execution or persistence</description>
+    <mitre><id>T1543.003</id><id>T1569.002</id></mitre>
+  </rule>
+
+  <!-- NEW LOCAL USER (4720): medium, since people add accounts too. Built-in 60109 is level 8. -->
+  <rule id="100330" level="10">
+    <if_sid>60109</if_sid>
+    <field name="win.system.eventID">^4720$</field>
+    <description>New Windows user account created</description>
+    <mitre><id>T1136.001</id></mitre>
+  </rule>
+
+  <!-- ADDED to Remote Desktop Users (4732): that account can now log in from outside.
+       Built-in 60179 is level 10 and also fires on removal. -->
+  <rule id="100331" level="12">
+    <if_sid>60179</if_sid>
+    <field name="win.system.eventID">^4732$</field>
+    <description>User added to Remote Desktop Users: they can now log in remotely</description>
+    <mitre><id>T1098</id></mitre>
+  </rule>
+
+  <!-- SCHEDULED TASK created (4698): common persistence. Built-in 60228 is level 4. -->
+  <rule id="100340" level="10">
+    <if_sid>60228</if_sid>
+    <description>Scheduled task created: common persistence method</description>
+    <mitre><id>T1053.005</id></mitre>
+  </rule>
+
+  <!-- SERVER STARTED A SHELL, from Windows process auditing (4688). PaperCut (CVE-2023-27350),
+       a web or database server starting cmd/PowerShell = remote code execution. -->
+  <rule id="100361" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4688$</field>
+    <field name="win.eventdata.parentProcessName" type="pcre2">(?i)\\(pc-app|w3wp|httpd|tomcat\d*|java|javaw|nginx|sqlservr|spoolsv|mysqld)\.exe$</field>
+    <field name="win.eventdata.newProcessName" type="pcre2">(?i)\\(cmd|powershell|powershell_ise|wscript|cscript|mshta|bitsadmin|certutil|whoami|net1?|rundll32)\.exe$</field>
+    <description>Server process started a shell (4688): possible remote code execution, e.g. CVE-2023-27350</description>
+    <mitre><id>T1190</id><id>T1059</id></mitre>
+  </rule>
+
+  <!-- SERVER STARTED A SHELL, from Sysmon event 1 (61603). Same detection as 100361. -->
+  <rule id="100360" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\(pc-app|w3wp|httpd|tomcat\d*|java|javaw|nginx|sqlservr|spoolsv|mysqld)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|powershell_ise|wscript|cscript|mshta|bitsadmin|certutil|whoami|net1?|rundll32)\.exe$</field>
+    <description>Server process started a shell (Sysmon): possible remote code execution, e.g. CVE-2023-27350</description>
+    <mitre><id>T1190</id><id>T1059</id></mitre>
+  </rule>
+
+  <!-- SUSPICIOUS POWERSHELL (4104 script block): encoded commands, download cradles, AMSI
+       bypass, Mimikatz. 91802 = any script block. Built-ins 91809 (Base64, level 10),
+       91816 ($env:TEMP, 4) and 91837 (IEX, 4) catch some of these words first, so this
+       rule also hangs under them to raise those to high. -->
+  <rule id="100350" level="12">
+    <if_sid>91802, 91809, 91816, 91837</if_sid>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)(-enc(odedcommand)?\s|FromBase64String|Invoke-Expression|\bIEX\b|DownloadString|DownloadFile|Net\.WebClient|Invoke-WebRequest|Reflection\.Assembly|AmsiUtils|Invoke-Mimikatz|Invoke-Shellcode|Invoke-Obfuscation)</field>
+    <description>Suspicious PowerShell script block: possible fileless attack or download cradle</description>
+    <mitre><id>T1059.001</id><id>T1027</id></mitre>
+  </rule>
+
+  <!-- DEFENDER TURNED OFF (5001 real-time, 5010 spyware scan, 5012 virus scan, 5101 expired):
+       done before dropping a payload. Built-ins 62152/62157/62159/62161 are level 5-10. -->
+  <rule id="100370" level="12">
+    <if_sid>62152, 62157, 62159, 62161</if_sid>
+    <description>Microsoft Defender protection turned off: possible defense evasion</description>
+    <mitre><id>T1562.001</id></mitre>
+  </rule>
+
+</group>

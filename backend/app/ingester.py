@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from app.config import settings
+from app.alert_groups import group_of
 from app.db import connect
 from app.severity import severity_from_level
 
@@ -66,13 +67,14 @@ def _insert_alert(conn: sqlite3.Connection, line: bytes) -> int:
             json.dumps(rule.get("mitre", {}).get("id", [])),
             severity_from_level(int(rule["level"])),
             line.decode("utf-8"),
+            *group_of(alert["agent"]["id"], str(rule["id"]), alert),
         )
     except (ValueError, KeyError, TypeError):
         return 0  # not a usable alert line; skip it rather than stop ingesting
     cursor = conn.execute(
         "INSERT OR IGNORE INTO alerts (wazuh_alert_id, agent_id, timestamp, rule_id, "
-        "rule_level, rule_description, mitre_ids, severity, raw_json) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "rule_level, rule_description, mitre_ids, severity, raw_json, group_key, cve) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         values,
     )
     return cursor.rowcount  # 0 when the Wazuh alert id is already stored

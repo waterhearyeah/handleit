@@ -391,7 +391,7 @@ def test_device_network_lists_events_for_all_its_addresses(blocked):
 def test_dns_event_explanation_uses_fixed_actions_and_fences_the_domain(blocked):
     from app.explain import explain
     from app.ollama_client import OllamaClient
-    from app.recommendations import RECOMMENDATIONS
+    from app.recommendations import default_actions
 
     event_id = blocked.execute("SELECT id FROM dns_events").fetchone()[0]
     fake = FakeOllama(EXPLANATION)
@@ -401,7 +401,7 @@ def test_dns_event_explanation_uses_fixed_actions_and_fences_the_domain(blocked)
     result = explain(blocked, llama, device, str(event_id), now=NOW)
 
     assert result["facts"]["source"] == "DNS filter" and result["severity"] == "medium"
-    assert result["explanation"]["whatYouCanDo"] == RECOMMENDATIONS["100210"]
+    assert result["explanation"]["whatYouCanDo"] == default_actions("100210")
     before, block = fake.requests[0]["messages"][1]["content"].split("<data>", 1)
     assert "evil.test" in block and "evil.test" not in before
 
@@ -436,3 +436,33 @@ def test_dns_id_of_a_laptop_is_explained_as_that_laptop(monkeypatch):
 
     assert (device["id"], device["name"], device["kind"]) == ("dns-x", "dino360ver", "laptop")
     assert main.device_for("dns-unknown")["kind"] == "unknown"
+
+
+def test_device_network_filters_by_range_and_severity(blocked):
+    from app.devices import device_network
+
+    day = device_network(f"dns-{PHONE}", now=NOW, range_="24h")
+    high_only = device_network(f"dns-{PHONE}", now=NOW, range_="24h", severities=("high",))
+    later = device_network(f"dns-{PHONE}", now=NOW + timedelta(days=2), range_="24h")
+
+    assert day["counts"] == {"low": 0, "medium": 1, "high": 0} and len(day["events"]) == 1
+    assert high_only["events"] == [] and high_only["counts"]["medium"] == 1  # counts ignore the filter
+    assert later["events"] == [] and later["counts"] == {"low": 0, "medium": 0, "high": 0}
+    with pytest.raises(ValueError, match="range"):
+        device_network(f"dns-{PHONE}", now=NOW, range_="1y")
+
+
+def test_dns_event_can_be_hidden_with_looks_fine(blocked):
+    from app.devices import device_network
+    from app.explain import explain
+    from app.ollama_client import OllamaClient
+    from app.reviews import save_review
+
+    event_id = blocked.execute("SELECT id FROM dns_events").fetchone()[0]
+    llama = OllamaClient("http://ollama.test", "llama3.2:3b", 5, transport=httpx.MockTransport(FakeOllama(EXPLANATION)))
+    device = {"id": f"dns-{PHONE}", "name": "samsung galaxy", "kind": "phone", "os": "Android 11"}
+    first = explain(blocked, llama, device, str(event_id), now=NOW)
+
+    save_review(blocked, device, first["id"], "hidden", now=NOW, quick=True)  # no questions answered
+
+    assert device_network(f"dns-{PHONE}", now=NOW)["hiddenCount"] == 1

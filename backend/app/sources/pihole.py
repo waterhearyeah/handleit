@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from app import pihole_client
 from app.config import settings
-from app.dns import Query, list_category, process
+from app.dns import Query, list_category, most_serious, process
 from app.pihole_client import PiholeClient, PiholeError
 from app.posture import cap
 from app.sources import network
@@ -23,6 +23,7 @@ from app.sources.base import SourceUnavailable
 
 PAGE_SIZE = 500
 MAX_PAGES = 20  # at most 10,000 queries per poll
+MAX_LIST_LOOKUPS = 200  # per poll: which lists hold a blocked domain (see _every_list)
 CURSOR_KEY = "pihole_query_cursor"
 
 # Pi-hole's reasons for blocking a lookup (the query's `status`).
@@ -74,12 +75,14 @@ class PiholeSource:
                               for item in api.lists().get("lists") or []}
                 named, _ = known_clients(api.clients())
                 entries = _new_entries(api, cursor)
+                # The baseline raises no events, so it needs no list lookups.
+                on_lists = {} if cursor is None else _every_list(api, entries, list_names)
         except PiholeError as exc:
             raise SourceUnavailable(str(exc)) from exc
         if not entries:
             return 0
         entries.sort(key=lambda e: (e["time"], e.get("id") or 0))
-        queries = [q for q in (to_query(e, list_names, named) for e in entries) if q]
+        queries = [q for q in (to_query(e, list_names, named, on_lists) for e in entries) if q]
         with conn:  # events and where reading stopped are saved together, so a restart never repeats them
             count = process(conn, queries, baseline=cursor is None)
             network.save_cursor(conn, CURSOR_KEY, repr(entries[-1]["time"]))
@@ -101,27 +104,60 @@ def _new_entries(api: PiholeClient, cursor: float | None) -> list[dict]:
     return entries
 
 
-def to_query(entry: dict, list_names: dict[int, str], client_names: dict[str, str]) -> Query | None:
-    """One Pi-hole query as a `Query` for app/dns.py, or None for Pi-hole's own lookups."""
+def _every_list(api: PiholeClient, entries: list[dict], list_names: dict[int, str]) -> dict[str, set[int]]:
+    """Every enabled blocklist holding each blocked domain that does not already look like a threat.
+
+    Pi-hole names only one list per blocked lookup, so a domain on both an ads
+    list and a malware list can be reported as an ad. Asking Pi-hole which lists
+    hold the domain (read-only) lets the most serious list decide. Each domain is
+    looked up once, at most MAX_LIST_LOOKUPS per poll; past that, the list Pi-hole
+    named is used.
+    """
+    found: dict[str, set[int]] = {}
+    for entry in entries:
+        domain = blocked_domain(entry)
+        if (not domain or domain in found or len(found) >= MAX_LIST_LOOKUPS
+                or entry.get("status") not in ON_A_BLOCKLIST or block_category(entry, list_names) == "threat"):
+            continue
+        gravity = (api.lists_with(domain).get("search") or {}).get("gravity") or []
+        found[domain] = {item["id"] for item in gravity if item.get("type") == "block" and item.get("enabled")}
+    return found
+
+
+def blocked_domain(entry: dict) -> str | None:
+    """The name on the blocklist: the domain asked for, or for a *_CNAME block the name it pointed to."""
+    if (entry.get("status") or "").endswith("_CNAME") and entry.get("cname"):
+        return entry["cname"]
+    return entry.get("domain")
+
+
+def to_query(entry: dict, list_names: dict[int, str], client_names: dict[str, str],
+             on_lists: dict[str, set[int]] | None = None) -> Query | None:
+    """One Pi-hole query as a `Query` for app/dns.py, or None for Pi-hole's own lookups.
+
+    `on_lists` maps a blocked domain to every list holding it (see _every_list).
+    """
     client = entry.get("client") or {}
     address = client.get("ip")
     if not address or not entry.get("time") or _is_loopback(address):
         return None
+    other_lists = (on_lists or {}).get(blocked_domain(entry))
     return Query(
         when=datetime.fromtimestamp(entry["time"], timezone.utc),
         client=address,
         name=client_names.get(address) or client.get("name") or None,
         domain=entry.get("domain"),
-        blocked=block_category(entry, list_names),
+        blocked=block_category(entry, list_names, other_lists),
         failed=(entry.get("reply") or {}).get("type") == "NXDOMAIN",
     )
 
 
-def block_category(entry: dict, list_names: dict[int, str]) -> str | None:
+def block_category(entry: dict, list_names: dict[int, str], other_lists: set[int] | None = None) -> str | None:
     """Why Pi-hole blocked a lookup ("threat", "risky", "bypass", "ads"), or None if it did not.
 
     A blocklist match carries the list as `list_id = -(id + 2)`: Pi-hole's FTL
     stores it that way to tell blocklists apart from the user's own rules.
+    `other_lists` are further lists holding the same domain; the most serious wins.
     """
     status = entry.get("status") or ""
     if status in OWN_RULES or status in BY_UPSTREAM:  # the reason is unknown, so never ignored
@@ -131,7 +167,8 @@ def block_category(entry: dict, list_names: dict[int, str]) -> str | None:
     list_id = entry.get("list_id")
     if list_id is None or list_id >= 0:
         return "risky"
-    return list_category(list_names.get(-list_id - 2, ""))
+    lists = {-list_id - 2, *(other_lists or ())}
+    return most_serious(list_category(list_names.get(i, "")) for i in lists)
 
 
 def known_clients(body: dict) -> tuple[dict[str, str], dict[str, list[str]]]:

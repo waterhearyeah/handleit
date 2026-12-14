@@ -6,9 +6,10 @@ const TAG_LABELS = {
   flagged: 'Flagged',
   back: 'Came back',
   hidden: 'Hidden',
+  settled: 'Settled',
 } as const
 
-/** The small label on a reviewed row: Watching, Flagged, Came back or Hidden. */
+/** The small label on a reviewed row: Watching, Flagged, Came back, Hidden or Settled. */
 export function ReviewTagChip({ tag }: { tag: keyof typeof TAG_LABELS | null }) {
   if (!tag) return null
   return <span className={`tag tag-${tag}`}>{TAG_LABELS[tag]}</span>
@@ -19,7 +20,7 @@ export function HiddenNotice({ review, onUndo, onClose }: { review: Review; onUn
   return (
     <div className="notice" role="status">
       <span>
-        Hidden “<strong>{review.description.replace(/\.$/, '')}</strong>”. You can find it on the{' '}
+        {review.settled ? 'Settled' : 'Hidden'} “<strong>{review.description.replace(/\.$/, '')}</strong>”. You can find it on the{' '}
         <Link to={`/reviewed?device=${encodeURIComponent(review.deviceId)}`}>Reviewed page</Link>.
       </span>
       <span className="notice-actions">

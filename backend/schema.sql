@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS alerts (
     rule_description TEXT NOT NULL,
     mitre_ids        TEXT NOT NULL DEFAULT '[]',   -- JSON array, e.g. ["T1543.003"]
     severity         TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high')),
-    raw_json         TEXT NOT NULL
+    raw_json         TEXT NOT NULL,
+    group_key        TEXT,                   -- see app/alert_groups.py: wazuh:<agent>:<rule> or vuln:<agent>:<package>@<version>
+    cve              TEXT                    -- a vulnerability alert's CVE id, else NULL
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_agent_time ON alerts (agent_id, timestamp);
 
@@ -94,7 +96,8 @@ CREATE TABLE IF NOT EXISTS reviews (
     outcome            TEXT NOT NULL CHECK (outcome IN ('hidden', 'watching', 'flagged')),
     reviewed_at        TEXT NOT NULL,          -- UTC ISO 8601
     covered_until      TEXT,                   -- newest Wazuh alert of the rule when reviewed
-    daily_average      REAL                    -- Wazuh alerts per day in the 7 days before reviewing
+    daily_average      REAL,                   -- Wazuh alerts per day in the 7 days before reviewing
+    settled            INTEGER NOT NULL DEFAULT 0  -- 1: hidden after every mitigation step was ticked
 );
 
 -- The tool chosen for each slot on the Customize page; overrides HOST/MOBILE/NETWORK_SOURCE in .env.
@@ -136,4 +139,12 @@ CREATE INDEX IF NOT EXISTS idx_dns_events_client_time ON dns_events (client_addr
 CREATE TABLE IF NOT EXISTS dns_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+
+-- Steps of a high alert's mitigation plan that the user ticked as done (app/mitigation.py).
+CREATE TABLE IF NOT EXISTS mitigation_steps (
+    pattern_key TEXT NOT NULL,   -- same as reviews.pattern_key, e.g. wazuh:002:23506
+    step_id     TEXT NOT NULL,   -- an id from mitigation.STEPS
+    done_at     TEXT NOT NULL,   -- UTC ISO 8601
+    PRIMARY KEY (pattern_key, step_id)
 );

@@ -23,12 +23,14 @@ interface Props {
   size: number
   hovered: boolean
   bursting: boolean
+  /** Has a high item that raises the alarm on the Mitigation page: red glow (and an arrow, drawn by the map). */
+  highRisk: boolean
   index: number
   onHover: (id: string | null) => void
   onSelect: (id: string) => void
 }
 
-export function DeviceNode({ device, position, mapSize, onMove, size, hovered, bursting, index, onHover, onSelect }: Props) {
+export function DeviceNode({ device, position, mapSize, onMove, size, hovered, bursting, highRisk, index, onHover, onSelect }: Props) {
   const side = position.x < 50 ? 'right' : 'left' // card sits toward the house
   const offline = device.status === 'offline'
   const state = bursting ? 'burst' : hovered ? 'hover' : 'idle'
@@ -82,14 +84,15 @@ export function DeviceNode({ device, position, mapSize, onMove, size, hovered, b
 
   return (
     <div
-      className={`node${offline ? ' offline' : ''}${hovered || bursting ? ' active' : ''}`}
+      data-device-id={device.id}
+      className={`node${offline ? ' offline' : ''}${highRisk ? ' risk-high' : ''}${hovered || bursting ? ' active' : ''}`}
       style={{ left: `${position.x}%`, top: `${position.y}%` }}
     >
       <motion.button
         type="button"
         className="bubble-btn"
         style={{ width: size, height: size }}
-        aria-label={`${device.name}, ${device.status}. Open device details. Arrow keys move it on the map.`}
+        aria-label={`${device.name}, ${device.status}${highRisk ? ', has a high-risk alert' : ''}. Open device details. Arrow keys move it on the map.`}
         onMouseEnter={() => onHover(device.id)}
         onMouseLeave={() => onHover(null)}
         onFocus={() => onHover(device.id)}

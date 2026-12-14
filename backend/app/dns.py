@@ -68,6 +68,13 @@ def list_category(list_name: str) -> str:
     return "risky"
 
 
+def most_serious(categories) -> str | None:
+    """The most serious of several categories (a domain can be on more than one list), or None."""
+    order = [category for category, _ in LIST_CATEGORIES]  # most serious first
+    found = [c for c in categories if c in order]
+    return min(found, key=order.index) if found else None
+
+
 def process(conn: sqlite3.Connection, queries: list[Query], baseline: bool) -> int:
     """Store the clients and events from new queries (oldest first); return the event count.
 

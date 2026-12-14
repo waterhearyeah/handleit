@@ -1,33 +1,18 @@
-import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import houseImg from '../assets/devices/house.png'
 import { BubbleShell } from '../components/Bubble'
-import { ExplainPanel } from '../components/ExplainPanel'
+import { AlertsPanel } from '../components/AlertsPanel'
 import { NetworkPanel } from '../components/NetworkPanel'
 import { PosturePanel } from '../components/PosturePanel'
-import { HiddenNotice, ReviewTagChip } from '../components/ReviewBits'
-import { HOME, severity, show } from '../data/devices'
+import { HOME, show } from '../data/devices'
 import { deviceImage, kindLabel } from '../data/deviceImage'
-import { bringBack, type Review } from '../data/explain'
 import { useDevices } from '../data/useDevices'
 
 export function DeviceDetail() {
   const { id } = useParams()
   const { devices, loading, error, reload } = useDevices()
-  const device = devices.find((d) => d.id === id)
-  const [explaining, setExplaining] = useState<string | null>(null) // alert id with its panel open
-  const [hiddenNow, setHiddenNow] = useState<Review | null>(null) // just hidden: offer Undo
-
-  /** A decision was saved: refresh the list so tags, hiding and counts update. */
-  function reviewed(review: Review) {
-    if (review.outcome === 'hidden') setHiddenNow(review)
-    reload()
-  }
-
-  function undoHide() {
-    if (!hiddenNow) return
-    bringBack(hiddenNow.id).then(reload).finally(() => setHiddenNow(null))
-  }
+  // A DNS id (from a Mitigation item) opens the device it belongs to.
+  const device = devices.find((d) => d.id === id) ?? devices.find((d) => d.networkId === id)
 
   if (loading || (error && devices.length === 0)) {
     return (
@@ -106,69 +91,7 @@ export function DeviceDetail() {
       {device.source === 'DNS filter only' ? null : device.source === 'Headwind MDM' ? (
         <PosturePanel deviceId={device.id} counts={device.alertCounts} onChange={reload} />
       ) : (
-      <section className="alerts">
-        <div className="section-head">
-          <h2>Recent alerts</h2>
-          <span className="eyebrow faint">
-            Last 24 hours · {device.alertCounts.high} high · {device.alertCounts.medium} medium · {device.alertCounts.low} low
-            {device.hiddenCount > 0 && (
-              <> · <Link className="hidden-link" to={`/reviewed?device=${encodeURIComponent(device.id)}`}>
-                {device.hiddenCount} hidden →
-              </Link></>
-            )}
-          </span>
-        </div>
-        {hiddenNow && <HiddenNotice review={hiddenNow} onUndo={undoHide} onClose={() => setHiddenNow(null)} />}
-        {device.alerts.length === 0 ? (
-          <p className="muted empty">
-            {device.hiddenCount > 0 ? 'No open alerts in the last 24 hours.' : 'No alerts in the last 24 hours.'}
-          </p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Severity</th>
-                <th>Rule</th>
-                <th>Description</th>
-                <th aria-label="Explain" />
-              </tr>
-            </thead>
-            <tbody>
-              {device.alerts.map((a) => {
-                const sev = severity(a.level)
-                const open = explaining === a.id
-                return (
-                  <Fragment key={a.id}>
-                  <tr className={a.review === 'flagged' ? 'row-flagged' : undefined}>
-                    <td className="mono">{a.time}</td>
-                    <td>
-                      <span className={`sev sev-${sev}`}>{sev}</span> <span className="mono muted small">lvl {a.level}</span>
-                    </td>
-                    <td className="mono">{a.ruleId}</td>
-                    <td>{a.description} <ReviewTagChip tag={a.review} /></td>
-                    <td className="explain-cell">
-                      <button type="button" className="btn small" aria-expanded={open}
-                        onClick={() => setExplaining(open ? null : a.id)}>
-                        {open ? 'Hide' : 'Explain'}
-                      </button>
-                    </td>
-                  </tr>
-                  {open && (
-                    <tr className="explain-row">
-                      <td colSpan={5}><ExplainPanel deviceId={device.id} itemId={a.id} onReviewed={reviewed} /></td>
-                    </tr>
-                  )}
-                  </Fragment>
-                )
-              })}
-            </tbody>
-          </table>
-        )}
-        <p className="mono faint small note">
-          Severity comes from the Wazuh rule level, never from the AI. Hidden alerts come back on their own if they spike.
-        </p>
-      </section>
+      <AlertsPanel deviceId={device.id} onChange={reload} />
       )}
 
       {device.networkId && <NetworkPanel networkId={device.networkId} onChange={reload} />}

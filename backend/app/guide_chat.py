@@ -40,12 +40,11 @@ def ask_guide(client: OllamaClient, tool: Tool, supported: bool, question: str) 
         "handleit_can_use_it": supported,
         "install_steps": list(tool.guide),
     }
-    escaped = json.dumps(question, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
-    prompt = f"{data_block(guide)}\n\n<question>\n{escaped}\n</question>"
+    prompt = f"{data_block(guide)}\n\n{question_block(question)}"
 
     started = time.perf_counter()
     try:
-        answer = _ask(client, prompt)
+        answer = short_answer(client, SYSTEM_PROMPT, prompt)
     except OllamaError:
         return {
             "answer": f"The AI is unavailable right now. Follow the steps above, and the official "
@@ -62,11 +61,17 @@ def ask_guide(client: OllamaClient, tool: Tool, supported: bool, question: str) 
     }
 
 
-def _ask(client: OllamaClient, prompt: str) -> str:
-    """Ask once, and once more if the answer has the wrong shape; return plain text."""
+def question_block(question: str) -> str:
+    """The household member's question, escaped like the data block so it cannot close its tags."""
+    escaped = json.dumps(question, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+    return f"<question>\n{escaped}\n</question>"
+
+
+def short_answer(client: OllamaClient, system: str, prompt: str) -> str:
+    """Ask once, and once more if the answer has the wrong shape; return plain text of at most 150 words."""
     for attempt in (1, 2):
         try:
-            answer = client.chat_json(SYSTEM_PROMPT, prompt, SCHEMA).get("answer")
+            answer = client.chat_json(system, prompt, SCHEMA).get("answer")
             if not isinstance(answer, str) or not answer.strip():
                 raise OllamaFormatError("Llama's answer was empty")
         except OllamaFormatError:

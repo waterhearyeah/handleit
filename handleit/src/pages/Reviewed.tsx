@@ -7,7 +7,7 @@ import { useDevices, useReviews } from '../data/useDevices'
 
 const OUTCOME_FILTERS: [string, string][] = [
   ['', 'All outcomes'],
-  ['hidden', 'Hidden'],
+  ['hidden', 'Hidden or settled'],
   ['came_back', 'Came back'],
   ['watching', 'Watching'],
   ['flagged', 'Flagged'],
@@ -140,7 +140,7 @@ function ReviewCard({ review: r, busy, onBringBack }: {
     <article className="review-card">
       <div className="review-head">
         <span className={`sev sev-${r.severity}`}>{r.severity}</span>
-        <ReviewTagChip tag={r.status === 'came_back' ? 'back' : r.status} />
+        <ReviewTagChip tag={r.status === 'came_back' ? 'back' : r.status === 'hidden' && r.settled ? 'settled' : r.status} />
         <strong>{r.description}</strong>
       </div>
       <p className="mono muted small">

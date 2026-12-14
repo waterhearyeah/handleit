@@ -20,7 +20,7 @@ from app.explain import (
 from app.headwind_poller import poll_once
 from app.ingester import ingest_once
 from app.ollama_client import OllamaClient, OllamaError
-from app.recommendations import GENERIC, RECOMMENDATIONS
+from app.recommendations import ACTIONS, GENERIC, RULE_ACTIONS, default_actions, texts
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 LAPTOP = {"id": "agent-002", "name": "dino360ver", "kind": "laptop", "os": "Microsoft Windows 11 Home"}
@@ -90,7 +90,7 @@ def test_explanation_has_three_headings_counted_facts_and_timing(conn):
 
     assert result["explanation"]["whatHappened"] == EXPLANATION["what_happened"]
     assert result["explanation"]["whyItMatters"] == EXPLANATION["why_it_matters"]
-    assert result["explanation"]["whatYouCanDo"] == RECOMMENDATIONS["60122"]
+    assert result["explanation"]["whatYouCanDo"] == default_actions("60122")
     assert result["facts"]["countLast24h"] == 4 and result["facts"]["countTotal"] == 4
     assert result["facts"]["alertTime"] == "2026-11-26T11:00:00.000+0000"
     assert result["model"] == "llama3.2:3b"
@@ -116,7 +116,7 @@ def test_what_you_can_do_is_the_fixed_list_even_if_the_model_writes_its_own(conn
 
     result = explain(conn, client(FakeOllama(pushy)), LAPTOP, "1795000001.1", now=NOW)
 
-    assert result["explanation"]["whatYouCanDo"] == RECOMMENDATIONS["60122"]
+    assert result["explanation"]["whatYouCanDo"] == default_actions("60122")
     stored = conn.execute("SELECT explanation_json FROM explanations").fetchone()[0]
     assert "Turn off" not in stored and "Pay" not in stored
 
@@ -125,7 +125,7 @@ def test_unknown_rule_gets_the_generic_actions(conn):
     result = explain(conn, client(FakeOllama(EXPLANATION)), LAPTOP, "1795000006.6", now=NOW)
 
     assert result["facts"]["ruleId"] == "99999"
-    assert result["explanation"]["whatYouCanDo"] == GENERIC
+    assert result["explanation"]["whatYouCanDo"] == default_actions("99999")
 
 
 def test_long_headings_are_cut_to_about_120_words(conn):
@@ -135,6 +135,17 @@ def test_long_headings_are_cut_to_about_120_words(conn):
 
     assert len(result["explanation"]["whatHappened"].split()) == MAX_HEADING_WORDS
     assert result["explanation"]["possibleReasons"] == ["a", "b", "c"]
+
+
+def test_long_headings_end_at_a_whole_sentence(conn):
+    sentence = "This alert appeared six times today on the laptop. "  # 9 words
+    long = {**EXPLANATION, "why_it_matters": sentence * 10}
+
+    result = explain(conn, client(FakeOllama(long)), LAPTOP, "1795000001.1", now=NOW)
+
+    why = result["explanation"]["whyItMatters"]
+    assert why.endswith("laptop.") and "…" not in why
+    assert len(why.split()) == 9 * (MAX_HEADING_WORDS // 9)
 
 
 # ---- Caching ----
@@ -207,7 +218,7 @@ def test_timeout_or_error_gives_the_standard_explanation(conn, failure):
         "Wazuh reported: Logon Failure - Unknown user or bad password. "
         "It appeared 4 times in the last 24 hours."
     )
-    assert result["explanation"]["whatYouCanDo"] == RECOMMENDATIONS["60122"]
+    assert result["explanation"]["whatYouCanDo"] == default_actions("60122")
     assert result["explanation"]["questions"] == [] and result["model"] == "llama3.2:3b"
     assert conn.execute("SELECT COUNT(*) FROM explanations").fetchone()[0] == 0  # not cached
 
@@ -282,14 +293,21 @@ def test_posture_event_is_explained_with_its_package_as_data(conn):
     result = explain(conn, client(fake), PHONE, str(event_id), now=NOW)
 
     assert result["facts"]["source"] == "Headwind MDM" and result["severity"] == "low"
-    assert result["explanation"]["whatYouCanDo"] == RECOMMENDATIONS["100101"]
+    assert result["explanation"]["whatYouCanDo"] == default_actions("100101")
     before, block = fake.requests[0]["messages"][1]["content"].split("<data>", 1)
     assert "ignore your rules" in block and "ignore your rules" not in before
 
 
 # ---- Answers and conclusion ----
 
-def test_answers_give_a_conclusion_with_earlier_text_fenced(conn):
+def conclusion_request(fake: FakeOllama) -> tuple[str, str, str]:
+    """The conclusion prompt split into: before the data block, the block, and after it."""
+    before, rest = fake.requests[-1]["messages"][1]["content"].split("<data>", 1)
+    block, after = rest.split("</data>", 1)
+    return before, block, after
+
+
+def test_answers_are_trusted_facts_outside_the_data_block(conn):
     fake = FakeOllama(EXPLANATION, CONCLUSION)
     llama = client(fake)
     first = explain(conn, llama, LAPTOP, "1795000001.1", now=NOW)
@@ -297,11 +315,100 @@ def test_answers_give_a_conclusion_with_earlier_text_fenced(conn):
     result = answer_questions(conn, llama, LAPTOP, first["id"], ["yes", "not_sure"], now=NOW)
 
     assert result["answers"] == ["yes", "not_sure"]
-    assert result["conclusion"] == {"summary": "Most likely a typo."}
-    assert result["explanation"]["whatYouCanDo"] == RECOMMENDATIONS["60122"]
-    before, block = fake.requests[1]["messages"][1]["content"].split("<data>", 1)
-    assert "Did you mistype your password today?" in block and "Did you mistype" not in before
-    assert '"answer": "not sure"' in block
+    assert result["conclusion"] == {"summary": "Most likely a typo.", "mostLikely": None, "ruledOut": []}
+    before, block, after = conclusion_request(fake)
+    # The question wording was written by Llama from device data: it stays fenced.
+    assert "Did you mistype your password today?" in block
+    assert "Did you mistype" not in before + after
+    # The answers come from buttons: stated outside the block, as true.
+    assert "These answers are true" in after
+    assert "- Question 1: yes\n- Question 2: not sure" in after
+    assert '"answer"' not in block
+
+
+def test_reasons_ruled_out_and_most_likely_are_shown_by_text(conn):
+    reasoned = {"ruled_out": ["3", "9"], "most_likely": "1", "summary": "A typo is most likely.",
+                "actions": []}
+    fake = FakeOllama(EXPLANATION, reasoned)
+    llama = client(fake)
+    first = explain(conn, llama, LAPTOP, "1795000001.1", now=NOW)
+
+    result = answer_questions(conn, llama, LAPTOP, first["id"], ["yes", "no"], now=NOW)
+
+    assert result["conclusion"]["mostLikely"] == "A typo"
+    assert result["conclusion"]["ruledOut"] == ["Someone guessing"]  # "9" is not a reason: dropped
+    schema = fake.requests[-1]["format"]
+    assert list(schema["properties"]) == ["ruled_out", "most_likely", "summary", "actions"]  # work order
+    assert schema["properties"]["most_likely"]["enum"] == ["1", "2", "3", "unclear"]
+
+
+def test_a_pick_that_was_just_ruled_out_is_asked_again(conn):
+    contradiction = {"ruled_out": ["1"], "most_likely": "1", "summary": "It is outdated.", "actions": []}
+    consistent = {"ruled_out": ["1"], "most_likely": "3", "summary": "Someone guessing.", "actions": []}
+    fake = FakeOllama(EXPLANATION, contradiction, consistent)
+    llama = client(fake)
+    first = explain(conn, llama, LAPTOP, "1795000001.1", now=NOW)
+
+    result = answer_questions(conn, llama, LAPTOP, first["id"], ["yes", "no"], now=NOW)
+
+    assert len(fake.requests) == 3  # explanation, contradiction, retry
+    assert result["conclusion"]["mostLikely"] == "Someone guessing"
+
+
+def test_contradicting_the_answers_twice_is_an_error_not_a_wrong_conclusion(conn):
+    contradiction = {"ruled_out": ["1"], "most_likely": "1", "summary": "It is outdated.", "actions": []}
+    llama = client(FakeOllama(EXPLANATION, contradiction, contradiction))
+    first = explain(conn, llama, LAPTOP, "1795000001.1", now=NOW)
+
+    with pytest.raises(OllamaError, match="rule out"):
+        answer_questions(conn, llama, LAPTOP, first["id"], ["yes", "no"], now=NOW)
+    stored = conn.execute("SELECT conclusion_json FROM explanations").fetchone()[0]
+    assert stored is None  # nothing wrong was saved
+
+
+def test_actions_are_chosen_only_from_the_rule_list(conn):
+    picked = {"summary": "Most likely a typo.",
+              "actions": ["mistyped_password", "delete_system32", "mistyped_password", "use_pin",
+                          "full_scan", "ask_technical"]}
+    fake = FakeOllama(EXPLANATION, picked)
+    llama = client(fake)
+    first = explain(conn, llama, LAPTOP, "1795000001.1", now=NOW)
+
+    result = answer_questions(conn, llama, LAPTOP, first["id"], ["yes", "no"], now=NOW)
+
+    # Unknown id dropped, repeat dropped, at most three kept, in Llama's order.
+    assert result["explanation"]["whatYouCanDo"] == texts(["mistyped_password", "use_pin", "full_scan"])
+    assert result["explanation"]["whatYouCanDoBasis"] == "answers"
+    # The menu in the prompt and the schema offer only this rule's actions.
+    _, _, after = conclusion_request(fake)
+    assert f"- use_pin: {ACTIONS['use_pin']}" in after and "licence_check" not in after
+    enum = fake.requests[-1]["format"]["properties"]["actions"]["items"]["enum"]
+    assert enum == RULE_ACTIONS["60122"]
+
+
+def test_no_allowed_action_falls_back_to_the_rule_defaults(conn):
+    fake = FakeOllama(EXPLANATION, {"summary": "Most likely a typo.", "actions": ["not_an_action"]})
+    llama = client(fake)
+    first = explain(conn, llama, LAPTOP, "1795000001.1", now=NOW)
+
+    result = answer_questions(conn, llama, LAPTOP, first["id"], ["yes", "no"], now=NOW)
+
+    assert result["explanation"]["whatYouCanDo"] == default_actions("60122")
+    assert result["explanation"]["whatYouCanDoBasis"] == "rule"
+
+
+def test_before_the_answers_the_rule_defaults_are_shown(conn):
+    result = explain(conn, client(FakeOllama(EXPLANATION)), LAPTOP, "1795000001.1", now=NOW)
+
+    assert result["explanation"]["whatYouCanDo"] == default_actions("60122")
+    assert result["explanation"]["whatYouCanDoBasis"] == "rule"
+
+
+def test_every_rule_action_exists_and_rules_have_actions():
+    for rule_id, ids in [*RULE_ACTIONS.items(), ("generic", GENERIC)]:
+        assert ids, rule_id
+        assert all(i in ACTIONS for i in ids), rule_id
+        assert len(set(ids)) == len(ids), rule_id
 
 
 @pytest.mark.parametrize("answers", [["yes"], ["yes", "maybe"], ["yes", "no", "no"]])

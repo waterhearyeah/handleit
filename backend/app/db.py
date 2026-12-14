@@ -3,6 +3,8 @@
 import sqlite3
 from pathlib import Path
 
+from app.alert_groups import fill_group_keys
+
 SCHEMA_FILE = Path(__file__).resolve().parent.parent / "schema.sql"
 
 # Placeholder tables from the first schema: (table, an old column, a new column).
@@ -21,6 +23,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
         _drop_placeholder(conn, table, old_column, new_column)
     conn.executescript(SCHEMA_FILE.read_text(encoding="utf-8"))
     _add_column(conn, "explanations", "generation_ms", "INTEGER")
+    _add_column(conn, "alerts", "group_key", "TEXT")
+    _add_column(conn, "alerts", "cve", "TEXT")
+    _add_column(conn, "reviews", "settled", "INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_alerts_group_time ON alerts (group_key, timestamp)")
+    fill_group_keys(conn)
     return conn
 
 

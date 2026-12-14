@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,10 +9,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app import ollama_client
+from app.alert_chat import ask_about_alert, ask_in_general
 from app.config import settings
 from app.db import connect
-from app.devices import DevicesUnavailable, device_network, device_posture, list_alerts, list_devices
-from app.explain import ExplainError, answer_questions, explain
+from app.devices import DevicesUnavailable, device_alerts, device_network, device_posture, list_alerts, list_devices
+from app.explain import ExplainError, answer_questions, explain, item_context
+from app.mitigation import alarms, high_items, plan_done, set_step
 from app.reviews import delete_review, list_reviews, review_for_explanation, save_review
 from app import collector
 from app.guide_chat import ask_guide
@@ -69,10 +72,28 @@ def alerts(device_id: str | None = None, severity: str | None = None, limit: int
         conn.close()
 
 
+@app.get("/api/devices/{device_id}/alerts")
+def alerts_of_device(device_id: str, range: str = "24h", severity: str = "high,medium,low") -> dict:
+    """A Windows device's open alerts for one time range (24h, 3d, 7d, 30d) and the chosen severities."""
+    conn = connect(settings.database_path)
+    try:
+        return device_alerts(conn, device_id, range, tuple(s for s in severity.split(",") if s))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
 @app.get("/api/devices/{device_id}/network")
-def network(device_id: str) -> dict:
-    """A device's DNS activity and recent DNS events; use the device's networkId. 404 for other ids."""
-    result = device_network(device_id)
+def network(device_id: str, range: str | None = None, severity: str = "high,medium,low") -> dict:
+    """A device's DNS activity and open DNS events; use the device's networkId. 404 for other ids.
+
+    `range` (24h, 3d, 7d, 30d; all stored events if left out) and `severity` filter the events.
+    """
+    try:
+        result = device_network(device_id, range_=range, severities=tuple(s for s in severity.split(",") if s))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail=f"{device_id} is not a DNS device id (use the device's networkId)")
     return result
@@ -161,10 +182,77 @@ def answer_explanation(explanation_id: int, req: AnswersRequest) -> dict:
         conn, answer_questions(conn, llama(), device, explanation_id, req.answers)))
 
 
+class ChatTurn(BaseModel):
+    question: str
+    answer: str
+
+
+class ChatRequest(BaseModel):
+    deviceId: str | None = None  # both set: a question about one alert; neither: a general question
+    itemId: str | None = None
+    question: str
+    history: list[ChatTurn] = []  # this chat's earlier turns, kept by the browser; only the last few are used
+
+
+@app.post("/api/chat")
+def chat(req: ChatRequest) -> dict:
+    """Answer the household member's own question, about one alert or in general (local Llama; it only explains)."""
+    history = [t.model_dump() for t in req.history]
+    if req.deviceId is None and req.itemId is None:
+        return run_explain(lambda conn: ask_in_general(conn, llama(), req.question, history))
+    if req.deviceId is None or req.itemId is None:
+        raise HTTPException(status_code=400, detail="Send deviceId and itemId for one alert, or neither")
+    device = device_for(req.deviceId)
+    return run_explain(lambda conn: ask_about_alert(conn, llama(), device, req.itemId, req.question, history))
+
+
 class ReviewRequest(BaseModel):
     deviceId: str
     explanationId: int
     outcome: str  # hidden / watching / flagged
+
+
+class StepRequest(BaseModel):
+    patternKey: str
+    stepId: str
+    done: bool
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@app.get("/api/mitigation")
+def mitigation() -> dict:
+    """High alerts with their mitigation plans (which ones: see app/mitigation.py); read from the database only."""
+    conn = connect(settings.database_path)
+    try:
+        items = high_items(conn, _now())
+    finally:
+        conn.close()
+    return {"items": items, "alarms": alarms(items)}
+
+
+@app.get("/api/mitigation/summary")
+def mitigation_summary() -> dict:
+    """The high alerts that raise the alarm: what makes the Mitigation link glow and the map draw arrows."""
+    conn = connect(settings.database_path)
+    try:
+        return {"alarms": alarms(high_items(conn, _now()))}
+    finally:
+        conn.close()
+
+
+@app.post("/api/mitigation/steps", status_code=204)
+def mitigation_step(req: StepRequest) -> None:
+    """Tick or untick one step of a high alert's plan."""
+    conn = connect(settings.database_path)
+    try:
+        set_step(conn, req.patternKey, req.stepId, req.done)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
 
 
 @app.get("/api/reviews")
@@ -180,6 +268,40 @@ def create_review(req: ReviewRequest) -> dict:
     """Save the user's outcome after Llama's conclusion ("flagged" shows fixed steps)."""
     device = device_for(req.deviceId)
     return run_explain(lambda conn: save_review(conn, device, req.explanationId, req.outcome))
+
+
+class LooksFineRequest(BaseModel):
+    deviceId: str
+    itemId: str
+    confirmHigh: bool = False  # the user confirmed hiding a high-risk alert without the full review
+
+
+@app.post("/api/reviews/looks-fine")
+def looks_fine(req: LooksFineRequest) -> dict:
+    """ "Looks fine": hide an alert without answering Llama's questions.
+
+    On the Mitigation page the same button reads "Settle" once every step is ticked; the server
+    checks the steps itself and stores the review as settled.
+
+    The review still points to the alert's explanation (cached, or written now) so the Reviewed
+    page can show what was hidden. A high alert is refused unless the user confirmed it
+    (`confirmHigh`, sent only by the Mitigation page after asking); the device page offers
+    "Looks fine" for low and medium alerts only.
+    """
+    device = device_for(req.deviceId)
+
+    def work(conn) -> dict:
+        high = item_context(conn, device["id"], req.itemId, _now())["facts"]["severity"] == "high"
+        if high and not req.confirmHigh:
+            raise ExplainError("High-risk alerts need a full review (Explain) or a confirmed Looks fine on the Mitigation page")
+        result = explain(conn, llama(), device, req.itemId)
+        if result["id"] is None:  # Llama failed: a standard explanation is not stored, so it cannot be reviewed
+            raise ExplainError("The AI is unavailable, so the alert cannot be hidden yet. Try again later.", 503)
+        key = conn.execute("SELECT cache_key FROM explanations WHERE id = ?", (result["id"],)).fetchone()[0]
+        settled = high and plan_done(conn, key, _now())
+        return save_review(conn, device, result["id"], "hidden", quick=True, settled=settled)
+
+    return run_explain(work)
 
 
 @app.delete("/api/reviews/{review_id}", status_code=204)

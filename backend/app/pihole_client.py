@@ -2,7 +2,7 @@
 
 Pi-hole's API uses sessions: `with client:` logs in (POST /api/auth) and logs
 out at the end (DELETE /api/auth). Everything in between is a GET request:
-the query log, the clients and the blocklists. Nothing here changes Pi-hole's
+the query log, the clients, the blocklists and which lists hold a domain. Nothing here changes Pi-hole's
 settings. Pi-hole allows only a few sessions at once (16 by default), so
 every poll logs out instead of leaving its session open.
 
@@ -16,6 +16,7 @@ import sys
 import threading
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -118,6 +119,13 @@ class PiholeClient:
     def lists(self) -> dict:
         """The block and allow lists, with their ids and addresses."""
         return self._get("/api/lists")
+
+    def lists_with(self, domain: str) -> dict:
+        """Every list holding exactly this domain: {"search": {"gravity": [{"id", "type", "enabled", ...}]}}.
+
+        The domain comes from the network, so it is escaped before it goes into the path.
+        """
+        return self._get(f"/api/search/{quote(domain, safe='')}", {"partial": "false"})
 
 
 def client_from_settings() -> PiholeClient:

@@ -13,7 +13,7 @@ from app.explain import ExplainError, answer_questions, explain
 from app.headwind_poller import poll_once
 from app.ingester import ingest_once
 from app.ollama_client import OllamaClient
-from app.recommendations import RECOMMENDATIONS, WORRIED_GET_HELP, WORRIED_STEPS
+from app.recommendations import WORRIED_GET_HELP, WORRIED_STEPS, default_actions, texts
 from app.reviews import (
     delete_review,
     list_reviews,
@@ -249,8 +249,20 @@ def test_review_entry_has_what_the_page_needs(conn, alerts):
     assert review["description"] == "Rule 752" and review["severity"] == "low"
     assert review["questions"] == EXPLANATION["questions"] and review["answers"] == ["yes"]
     assert review["conclusion"] == {"summary": "Most likely the update."}
-    assert review["whatYouCanDo"] == RECOMMENDATIONS["752"]  # fixed list, not the AI's
+    assert review["whatYouCanDo"] == default_actions("752")  # no actions chosen: the rule's defaults
     assert review["reviewedAt"] == NOW.isoformat()
+
+
+def test_review_shows_the_actions_chosen_for_the_answers(conn, alerts):
+    alert_id = alerts.add(NOW - timedelta(hours=1))
+    chosen = {"summary": "Most likely the update.", "actions": ["registry_expected", "full_scan"]}
+    llama = client(FakeOllama(EXPLANATION, chosen))
+    first = explain(conn, llama, LAPTOP, alert_id, now=NOW)
+    answer_questions(conn, llama, LAPTOP, first["id"], ["yes"], now=NOW)
+
+    review = save_review(conn, LAPTOP, first["id"], "hidden", now=NOW)
+
+    assert review["whatYouCanDo"] == texts(["registry_expected", "full_scan"])
 
 
 def test_list_filters_and_puts_flagged_first(conn, alerts):
@@ -298,3 +310,109 @@ def test_hiding_a_posture_event_hides_only_that_event(conn):
     assert [e["summary"] for e in posture["events"]] == ["New app installed: c"]
     assert posture["hiddenCount"] == 1
     assert posture_counts(conn, "realphone", NOW) == {"low": 1, "medium": 0, "high": 0}
+
+
+# ---- "Looks fine" on the device page ----
+
+def test_quick_hide_needs_no_conclusion_but_other_outcomes_do(conn, alerts):
+    alert_id = alerts.add(NOW - timedelta(hours=1))
+    first = explain(conn, client(FakeOllama(EXPLANATION)), LAPTOP, alert_id, now=NOW)
+
+    with pytest.raises(ExplainError, match="get a conclusion"):
+        save_review(conn, LAPTOP, first["id"], "watching", now=NOW, quick=True)
+    review = save_review(conn, LAPTOP, first["id"], "hidden", now=NOW, quick=True)
+
+    assert review["outcome"] == "hidden"
+    [entry] = list_reviews(conn, now=NOW)
+    assert entry["conclusion"] is None and entry["answers"] is None
+
+
+@pytest.fixture
+def api(tmp_path, conn, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    monkeypatch.setattr(main.settings, "database_path", str(tmp_path / "test.db"))
+    monkeypatch.setattr(main, "list_devices", lambda: [LAPTOP])
+    return main, TestClient(main.app)
+
+
+def test_looks_fine_route_hides_a_medium_alert(alerts, api, conn, monkeypatch):
+    main, http = api
+    alert_id = alerts.add(NOW - timedelta(hours=1), rule_id="60122", level=7)
+    monkeypatch.setattr(main, "_llama", client(FakeOllama(EXPLANATION)))
+
+    response = http.post("/api/reviews/looks-fine", json={"deviceId": "agent-002", "itemId": alert_id})
+
+    assert response.status_code == 200 and response.json()["outcome"] == "hidden"
+    assert conn.execute("SELECT outcome FROM reviews").fetchone()[0] == "hidden"
+
+
+def test_looks_fine_route_refuses_high_alerts_and_a_missing_ai(alerts, api, monkeypatch):
+    main, http = api
+    high = alerts.add(NOW - timedelta(hours=1), rule_id="23506", level=13)
+    low = alerts.add(NOW - timedelta(hours=1))
+    monkeypatch.setattr(main, "_llama", client(FakeOllama(httpx.ConnectError("refused"))))
+
+    refused = http.post("/api/reviews/looks-fine", json={"deviceId": "agent-002", "itemId": high})
+    no_ai = http.post("/api/reviews/looks-fine", json={"deviceId": "agent-002", "itemId": low})
+
+    assert refused.status_code == 400 and "full review" in refused.json()["detail"]
+    assert no_ai.status_code == 503
+
+
+def test_looks_fine_hides_a_high_alert_only_when_confirmed(alerts, api, monkeypatch):
+    main, http = api
+    high = alerts.add(NOW - timedelta(hours=1), rule_id="23506", level=13)
+    monkeypatch.setattr(main, "_llama", client(FakeOllama(EXPLANATION)))
+
+    saved = http.post("/api/reviews/looks-fine", json={"deviceId": "agent-002", "itemId": high, "confirmHigh": True})
+
+    assert saved.status_code == 200
+    assert saved.json()["outcome"] == "hidden" and saved.json()["severity"] == "high"
+
+
+def test_looks_fine_after_every_step_is_ticked_is_settled(alerts, api, conn, monkeypatch):
+    from app.mitigation import high_items, set_step
+
+    main, http = api
+    high = alerts.add(NOW - timedelta(hours=1), rule_id="23506", level=13)
+    monkeypatch.setattr(main, "_llama", client(FakeOllama(EXPLANATION)))
+    monkeypatch.setattr(main, "_now", lambda: NOW)
+    body = {"deviceId": "agent-002", "itemId": high, "confirmHigh": True}
+
+    [item] = high_items(conn, NOW)
+    *first, last = [s["id"] for s in item["steps"]]
+    for step in first:
+        set_step(conn, item["patternKey"], step, True, now=NOW)
+    not_yet = http.post("/api/reviews/looks-fine", json=body).json()  # one step still open
+    http.delete(f"/api/reviews/{not_yet['id']}")
+    set_step(conn, item["patternKey"], last, True, now=NOW)
+    settled = http.post("/api/reviews/looks-fine", json=body).json()
+
+    assert not_yet["settled"] is False
+    assert settled["settled"] is True and settled["outcome"] == "hidden"
+
+
+# ---- A device's alert list: time range and severity filter ----
+
+def test_device_alerts_filter_by_range_and_severity(conn, alerts):
+    from app.devices import device_alerts
+
+    alerts.add(NOW - timedelta(hours=1), rule_id="60122", level=3)   # low, today
+    alerts.add(NOW - timedelta(days=2), rule_id="60123", level=7)    # medium, 2 days ago
+    alerts.add(NOW - timedelta(days=10), rule_id="23506", level=13)  # high, 10 days ago
+
+    day = device_alerts(conn, "agent-002", "24h", now=NOW)
+    three = device_alerts(conn, "agent-002", "3d", ("high", "medium"), now=NOW)
+    month = device_alerts(conn, "agent-002", "30d", ("high",), now=NOW)
+
+    assert day["counts"] == {"low": 1, "medium": 0, "high": 0} and day["total"] == 1
+    assert three["counts"] == {"low": 1, "medium": 1, "high": 0}  # counts cover every severity
+    assert [a["level"] for a in three["alerts"]] == [7]  # the low one is filtered out
+    assert [a["level"] for a in month["alerts"]] == [13] and month["counts"]["low"] == 1
+    with pytest.raises(ValueError, match="range"):
+        device_alerts(conn, "agent-002", "1y", now=NOW)
+    with pytest.raises(ValueError, match="severity"):
+        device_alerts(conn, "agent-002", "24h", ("critical",), now=NOW)

@@ -1,0 +1,187 @@
+<!--
+  handleit FYP - custom Wazuh rules (Wazuh MANAGER)
+  =================================================
+  Install to:  /var/ossec/etc/rules/local_rules.xml   (one file; append inside)
+  Apply:       sudo systemctl restart wazuh-manager
+  Verify:      sudo /var/ossec/bin/wazuh-logtest       (paste a sample event,
+               confirm it matches the rule id and shows the expected level)
+
+  Custom rule IDs use the 100000+ range reserved for user rules.
+  Levels map to handleit severity:  level <=6 low, 7-11 medium, >=12 high.
+
+  Field names (win.system.*, win.eventdata.*) come from Wazuh's
+  "windows_eventchannel" decoder. They are stable but CONFIRM them on your
+  version with wazuh-logtest - that is the source of truth, not this comment.
+
+  NOTE ON DUPLICATES: a few events also match a lower-level built-in rule, so
+  you may see two alerts (the built-in medium one + the custom high one). The
+  high one is what trips handleit. If you want only one, child the custom rule
+  off the built-in via <if_sid> once logtest shows you its id.
+-->
+
+<group name="handleit,authentication,">
+
+  <!-- =====================================================================
+       R1  BRUTE-FORCE SUCCESS            level 12 / HIGH        MITRE T1110
+       A run of 4625 failures (built-in rule 60204) followed by a 4624
+       success from the SAME source IP within 5 minutes = a cracked login.
+       Data source: Security channel (collected by the default agent config).
+       This is the rule that makes "brute force success = high" true - the
+       default ruleset only flags the failures at ~level 10 (medium).
+       ===================================================================== -->
+  <rule id="100300" level="12" frequency="1" timeframe="300">
+    <if_matched_sid>60204</if_matched_sid>
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^4624$</field>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <description>Brute-force SUCCESS: logon succeeded from an IP with repeated prior failures</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_success,</group>
+  </rule>
+
+</group>
+
+<group name="handleit,windows,">
+
+  <!-- =====================================================================
+       R2  SECURITY LOG CLEARED           level 13 / HIGH   MITRE T1070.001
+       Classic anti-forensics: an attacker wipes the log after a compromise.
+       Data source: Security channel (default).
+       ===================================================================== -->
+  <rule id="100310" level="13">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^1102$</field>
+    <description>Windows Security event log was CLEARED - possible anti-forensics</description>
+    <mitre><id>T1070.001</id></mitre>
+  </rule>
+
+  <!-- =====================================================================
+       R3  NEW SERVICE INSTALLED          level 12 / HIGH
+                                          MITRE T1543.003 / T1569.002
+       How PsExec and many Meterpreter payloads get SYSTEM and persist.
+       Data source: System channel (default).  Event 7045.
+       ===================================================================== -->
+  <rule id="100320" level="12">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^7045$</field>
+    <description>New Windows service installed - possible PsExec / lateral movement / persistence</description>
+    <mitre><id>T1543.003</id><id>T1569.002</id></mitre>
+  </rule>
+
+  <!-- =====================================================================
+       R4  NEW LOCAL USER ACCOUNT         level 10 / MEDIUM  MITRE T1136.001
+       Persistence account created after a foothold.  Event 4720.
+       Data source: Security channel (default).
+       ===================================================================== -->
+  <rule id="100330" level="10">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^4720$</field>
+    <description>New Windows user account created</description>
+    <mitre><id>T1136.001</id></mitre>
+  </rule>
+
+  <!-- =====================================================================
+       R5  ADDED TO PRIVILEGED GROUP      level 12 / HIGH        MITRE T1098
+       4732 = member added to a local group (e.g. Administrators);
+       4728 = member added to a global group.  Privilege escalation.
+       Data source: Security channel (default).
+       (Narrow to Administrators only by also matching the group SID
+        S-1-5-32-544 if this proves noisy - see README.)
+       ===================================================================== -->
+  <rule id="100331" level="12">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID" type="pcre2">^(4732|4728)$</field>
+    <description>User added to a privileged group - possible privilege escalation</description>
+    <mitre><id>T1098</id></mitre>
+  </rule>
+
+  <!-- =====================================================================
+       R6  SCHEDULED TASK CREATED         level 10 / MEDIUM  MITRE T1053.005
+       Common persistence / execution.  Event 4698.
+       Data source: Security channel. On a workstation you may need to enable
+       "Audit Other Object Access Events" (Success) - see README.
+       ===================================================================== -->
+  <rule id="100340" level="10">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^4698$</field>
+    <description>Scheduled task created - common persistence mechanism</description>
+    <mitre><id>T1053.005</id></mitre>
+  </rule>
+
+</group>
+
+<!-- =======================================================================
+     The rules below need ONE extra log channel on the agent.
+     See deploy/wazuh/agent-additions.conf and the README.
+     ======================================================================= -->
+
+<group name="handleit,windows,powershell,">
+
+  <!-- =====================================================================
+       R7  SUSPICIOUS POWERSHELL          level 12 / HIGH
+                                          MITRE T1059.001 / T1027
+       Needs: Microsoft-Windows-PowerShell/Operational channel + Script
+       Block Logging.  Event 4104.  Catches fileless attacks that touch no
+       file on disk and so never trip FIM: encoded commands, download
+       cradles, AMSI bypass, Invoke-Mimikatz.
+       ===================================================================== -->
+  <rule id="100350" level="12">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^4104$</field>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)(-enc(odedcommand)?\s|FromBase64String|Invoke-Expression|\bIEX\b|DownloadString|DownloadFile|Net\.WebClient|Invoke-WebRequest|Reflection\.Assembly|AmsiUtils|Invoke-Mimikatz|Invoke-Shellcode|Invoke-Obfuscation)</field>
+    <description>Suspicious PowerShell script block - possible fileless attack / download cradle</description>
+    <mitre><id>T1059.001</id><id>T1027</id></mitre>
+  </rule>
+
+</group>
+
+<group name="handleit,windows,process,">
+
+  <!-- =====================================================================
+       R8  SERVER/SERVICE SPAWNED A SHELL  level 12 / HIGH
+                                           MITRE T1190 / T1059
+       THE CVE-2023-27350 detection: PaperCut's pc-app.exe (or any web/app
+       server) spawning cmd/powershell = remote code execution.
+       Needs EITHER Sysmon (8a) OR Windows 4688 process auditing (8b).
+       ===================================================================== -->
+
+  <!-- 8a: via Sysmon - Microsoft-Windows-Sysmon/Operational, event 1 -->
+  <rule id="100360" level="12">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^1$</field>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\(pc-app|w3wp|httpd|tomcat\d*|java|javaw|nginx|sqlservr|spoolsv|mysqld)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|powershell_ise|wscript|cscript|mshta|bitsadmin|certutil|whoami|net1?|rundll32)\.exe$</field>
+    <description>Server/service process spawned a shell (Sysmon) - possible RCE e.g. CVE-2023-27350</description>
+    <mitre><id>T1190</id><id>T1059</id></mitre>
+  </rule>
+
+  <!-- 8b: via Windows 4688 - Security channel (needs process-creation auditing) -->
+  <rule id="100361" level="12">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID">^4688$</field>
+    <field name="win.eventdata.parentProcessName" type="pcre2">(?i)\\(pc-app|w3wp|httpd|tomcat\d*|java|javaw|nginx|sqlservr|spoolsv|mysqld)\.exe$</field>
+    <field name="win.eventdata.newProcessName" type="pcre2">(?i)\\(cmd|powershell|powershell_ise|wscript|cscript|mshta|bitsadmin|certutil|whoami|net1?|rundll32)\.exe$</field>
+    <description>Server/service process spawned a shell (4688) - possible RCE e.g. CVE-2023-27350</description>
+    <mitre><id>T1190</id><id>T1059</id></mitre>
+  </rule>
+
+</group>
+
+<group name="handleit,windows,defender,">
+
+  <!-- =====================================================================
+       R9  DEFENDER DISABLED / TAMPERED   level 12 / HIGH   MITRE T1562.001
+       Needs: Microsoft-Windows-Windows Defender/Operational channel.
+       5001 = real-time protection disabled. Defense evasion before a payload.
+       (Malware DETECTION, events 1116/1117, is already covered by Wazuh's
+        built-in rule 62123 at level 12 - you do not need a custom rule.)
+       ===================================================================== -->
+  <rule id="100370" level="12">
+    <decoded_as>windows_eventchannel</decoded_as>
+    <field name="win.system.eventID" type="pcre2">^(5001|5010|5012|5101)$</field>
+    <description>Microsoft Defender protection disabled or tampered - possible defense evasion</description>
+    <mitre><id>T1562.001</id></mitre>
+  </rule>
+
+</group>
+

@@ -54,6 +54,16 @@ def test_app_installed():
     assert e["details"] == {"package": "com.evil.app", "version": "1.0"}
 
 
+def test_malicious_app_install_is_high():
+    events = diff(snap(apps=BASE_APPS),
+                  snap(apps={**BASE_APPS, "com.metasploit.stage": "1.0"}), OFFLINE_MINUTES)
+
+    assert types(events) == ["app_installed_malicious"]
+    e = events[0]
+    assert (e["rule_id"], e["level"], e["severity"]) == ("100150", 12, "high")
+    assert e["summary"] == "Malicious app installed: com.metasploit.stage"
+
+
 def test_app_removed():
     events = diff(snap(apps=BASE_APPS), snap(apps={"com.hmdm.launcher": "6.40"}), OFFLINE_MINUTES)
 

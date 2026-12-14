@@ -72,6 +72,8 @@ class FakePihole:
 
     def __init__(self, log: list[dict] | None = None, error: str | None = None) -> None:
         self.log, self.error, self.sessions = log or [], error, 0
+        self.on_lists: dict[str, list[int]] = {}  # domain -> every list holding it
+        self.lookups: list[str] = []  # domains handleit asked about
 
     def __enter__(self):
         if self.error:
@@ -89,6 +91,11 @@ class FakePihole:
 
     def lists(self):
         return {"lists": [{"id": i, "type": "block", "address": a, "comment": None} for i, a in LISTS.items()]}
+
+    def lists_with(self, domain):
+        self.lookups.append(domain)
+        return {"search": {"gravity": [{"id": i, "type": "block", "enabled": True}
+                                       for i in self.on_lists.get(domain, [])]}}
 
     def queries(self, since=None, length=500, start=0, cursor=None):
         rows = sorted(self.log, key=lambda q: q["id"], reverse=True)
@@ -132,6 +139,37 @@ def test_blocked_threat_new_device_and_merging(conn):
     assert events(conn) == [(PHONE, "dns_blocked_threat", "medium", 2), (GUEST, "dns_new_client", "medium", 1)]
     assert "127.0.0.1" not in {r["address"] for r in conn.execute("SELECT address FROM dns_clients")}
     assert fake.sessions == 0  # logged out after every poll
+
+
+def test_a_domain_on_an_ads_list_and_a_malware_list_is_a_threat(conn):
+    """Pi-hole names only one list per block (here the ads list), so handleit asks which lists hold it."""
+    fake = FakePihole([query(1, PHONE, 0, "both.test", "GRAVITY", ADS)])
+    source = PiholeSource(client=fake)
+    source.collect(conn, NOW)  # baseline: no events, so no lookups
+    assert fake.lookups == []
+    fake.on_lists = {"both.test": [1, 3], "ads.test": [1]}
+    fake.log += [query(2, PHONE, 5, "both.test", "GRAVITY", ADS), query(3, PHONE, 6, "both.test", "GRAVITY", ADS),
+                 query(4, PHONE, 7, "ads.test", "GRAVITY", ADS), query(5, PHONE, 8, "bad.test", "GRAVITY", MALWARE)]
+
+    assert source.collect(conn, NOW + timedelta(minutes=10)) == 2
+
+    assert events(conn) == [(PHONE, "dns_blocked_threat", "medium", 2), (PHONE, "dns_blocked_threat", "medium", 1)]
+    assert [r["domain"] for r in conn.execute("SELECT domain FROM dns_events ORDER BY id")] == ["both.test", "bad.test"]
+    assert sorted(fake.lookups) == ["ads.test", "both.test"]  # once per domain; a threat-list block is not asked
+
+
+def test_a_cname_block_is_looked_up_by_the_name_on_the_list(conn):
+    fake = FakePihole([query(1, PHONE, 0)])
+    source = PiholeSource(client=fake)
+    source.collect(conn, NOW)
+    hidden = query(2, PHONE, 5, "innocent.test", "GRAVITY_CNAME", ADS)
+    hidden["cname"] = "evil.test"  # innocent.test pointed to evil.test, which is on the lists
+    fake.on_lists = {"evil.test": [1, 3]}
+    fake.log.append(hidden)
+
+    assert source.collect(conn, NOW) == 1
+    assert fake.lookups == ["evil.test"]
+    assert block_category(hidden, LISTS, {3}) == "threat"
 
 
 def test_restart_never_repeats_events(conn, tmp_path):
@@ -206,6 +244,22 @@ def test_client_logs_in_sends_the_session_and_logs_out():
         api.clients()
 
     assert seen == [("POST", "/api/auth", None), ("GET", "/api/clients", "abc"), ("DELETE", "/api/auth", "abc")]
+
+
+def test_a_domain_from_the_network_is_escaped_in_the_search_path():
+    paths = []
+
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "abc"}})
+        if request.method == "GET":
+            paths.append(request.url.raw_path)
+        return httpx.Response(200, json={"search": {"gravity": []}})
+
+    with PiholeClient("http://pihole.test", "secret", transport=httpx.MockTransport(handler)) as api:
+        api.lists_with("../auth/x.test")
+
+    assert paths == [b"/api/search/..%2Fauth%2Fx.test?partial=false"]
 
 
 def test_wrong_password_unreachable_and_unconfigured_give_clear_errors():

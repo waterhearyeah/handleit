@@ -15,10 +15,17 @@ export type ReviewTag = 'watching' | 'flagged' | 'back' | null
 export interface SecurityAlert {
   id: string
   time: string // HH:mm, local
+  timestamp?: string // ISO 8601; on the device page's alert list
   level: number // Wazuh rule level 0–15 — severity comes from here, never from the AI
   ruleId: string
   description: string
   review: ReviewTag
+  /**
+   * Set when this line stands for a vulnerable package: all its CVE alerts in one line
+   * ("pillow 12.2.0: 55 known vulnerabilities"), at the level of the worst CVE.
+   * The package name and version come from the device: show them as plain text only.
+   */
+  group?: { package: string; version: string; vulnerabilities: number; alerts: number } | null
 }
 
 export interface Device {
@@ -46,6 +53,21 @@ export interface Device {
   networkId: string | null
 }
 
+/** Time ranges of a device's alert list; each includes the shorter ones. */
+export const ALERT_RANGES = [['24h', '24 hours'], ['3d', '3 days'], ['7d', '7 days'], ['30d', '30 days']] as const
+export type AlertRange = (typeof ALERT_RANGES)[number][0]
+
+/** A device's open alerts for one range and the chosen severities, from GET /api/devices/{id}/alerts. */
+export interface DeviceAlerts {
+  range: AlertRange
+  /** Every severity in the range, so the page can say how many the filter leaves out. */
+  counts: { low: number; medium: number; high: number }
+  hidden: number
+  /** Lines of the chosen severities; `alerts` holds at most 200 of them. */
+  total: number
+  alerts: SecurityAlert[]
+}
+
 /** One DNS event, e.g. a blocked dangerous site. */
 export interface NetworkEvent {
   id: number
@@ -68,6 +90,12 @@ export interface DeviceNetwork {
   addresses: string[]
   firstSeen: string | null
   lastSeen: string | null
+  /** The filter asked for; null when the request gave no range (all stored events). */
+  range: AlertRange | null
+  /** Every severity in the range, so the page can say how many the filter leaves out. */
+  counts: { low: number; medium: number; high: number }
+  /** Events of the chosen severities; `events` holds at most 200 of them. */
+  total: number
   events: NetworkEvent[]
   hiddenCount: number
 }

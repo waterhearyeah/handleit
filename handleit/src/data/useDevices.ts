@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Device, DeviceNetwork, DevicePosture } from './devices'
+import type { AlertRange, Device, DeviceAlerts, DeviceNetwork, DevicePosture, Severity } from './devices'
 import type { Review } from './explain'
+import type { MitigationData } from './mitigation'
 import type { SlotView } from './sources'
 
 interface ApiState<T> {
@@ -51,14 +52,21 @@ export function useDevices(): { devices: Device[]; loading: boolean; error: stri
   return { devices: data ?? [], loading, error, reload }
 }
 
+/** A Windows device's open alerts for one time range and the chosen severities. */
+export function useDeviceAlerts(deviceId: string, range: AlertRange, severities: Severity[]): ApiState<DeviceAlerts> {
+  const query = new URLSearchParams({ range, severity: severities.join(',') })
+  return useApi<DeviceAlerts>(`/api/devices/${encodeURIComponent(deviceId)}/alerts?${query}`)
+}
+
 /** A Headwind phone's posture from GET /api/devices/{id}/posture. */
 export function usePosture(deviceId: string): ApiState<DevicePosture> {
   return useApi<DevicePosture>(`/api/devices/${encodeURIComponent(deviceId)}/posture`)
 }
 
 /** A device's DNS activity from GET /api/devices/{networkId}/network. */
-export function useNetwork(networkId: string): ApiState<DeviceNetwork> {
-  return useApi<DeviceNetwork>(`/api/devices/${encodeURIComponent(networkId)}/network`)
+export function useNetwork(networkId: string, range: AlertRange, severities: Severity[]): ApiState<DeviceNetwork> {
+  const query = new URLSearchParams({ range, severity: severities.join(',') })
+  return useApi<DeviceNetwork>(`/api/devices/${encodeURIComponent(networkId)}/network?${query}`)
 }
 
 /** Reviewed alerts from GET /api/reviews; empty filters are left out. */
@@ -69,6 +77,11 @@ export function useReviews(filters: { device: string; outcome: string; severity:
   if (filters.severity) params.set('severity', filters.severity)
   const query = params.toString()
   return useApi<Review[]>(`/api/reviews${query ? `?${query}` : ''}`)
+}
+
+/** High-risk alerts and their plans from GET /api/mitigation. */
+export function useMitigation(): ApiState<MitigationData> {
+  return useApi<MitigationData>('/api/mitigation')
 }
 
 /** The Customize page's slots from GET /api/sources. */

@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.config import settings
 from app.db import connect
+from app.alert_groups import group_title, is_package_group, package_summary
 from app.reviews import device_reviews, review_tag
 from app.severity import severity_from_level
 
@@ -25,6 +26,9 @@ log = logging.getLogger("handleit.devices")
 ALERT_WINDOW = timedelta(hours=24)
 SEVERITIES = ("low", "medium", "high")
 MAX_ALERT_LIMIT = 1000
+# Time ranges for a device's alert list (GET /api/devices/{id}/alerts); each one includes the shorter ones.
+ALERT_RANGES = {"24h": timedelta(hours=24), "3d": timedelta(days=3), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+DEVICE_ALERT_LIMIT = 200  # lines sent at most; the counts still cover the whole range
 POSTURE_EVENT_LIMIT = 50
 HEADWIND_ID_PREFIX = "hw-"  # mobile-slot device ids (used by the posture route)
 
@@ -88,41 +92,99 @@ def attach_network(device: dict, dns_device: dict) -> None:
 
 # ---- Host slot table: alerts ----
 
-def split_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> tuple[list[dict], int]:
-    """Return an agent's open alerts from the last 24 hours, and how many are hidden.
+def split_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime,
+                 window: timedelta = ALERT_WINDOW) -> tuple[list[dict], int]:
+    """Return an agent's open alert lines from the last `window` (24 hours), and how many are hidden.
 
-    Open alerts come flagged first, then newest first, each with its review
-    tag ("watching", "flagged", "back" or None).
+    A line is one alert, except that a vulnerable package's alerts make one
+    line together (app/alert_groups.py): "pillow 12.2.0: 55 known
+    vulnerabilities", at the level of its worst CVE. Open lines come flagged
+    first, then newest first, each with its review tag ("watching", "flagged",
+    "back" or None).
     """
     reviews = device_reviews(conn, f"agent-{agent_id}", now)
     # Wazuh writes UTC timestamps in one fixed format, so text comparison orders them.
-    cutoff = (now - ALERT_WINDOW).strftime("%Y-%m-%dT%H:%M:%S")
+    cutoff = (now - window).strftime("%Y-%m-%dT%H:%M:%S")
     rows = conn.execute(
-        "SELECT wazuh_alert_id, timestamp, rule_id, rule_level, rule_description "
+        "SELECT wazuh_alert_id, timestamp, rule_id, rule_level, rule_description, group_key "
         "FROM alerts WHERE agent_id = ? AND timestamp >= ? ORDER BY timestamp DESC",
         (agent_id, cutoff),
     )
-    alerts, hidden = [], 0
+    lines, packages = [], {}  # packages: group key -> its line
     for row in rows:
-        tag = review_tag(reviews.get(f"wazuh:{agent_id}:{row['rule_id']}"), row["timestamp"])
-        if tag == "hidden":
-            hidden += 1
+        key = row["group_key"]
+        if key in packages:  # one more alert of a package that already has its line
+            line = packages[key]
+            line["group"]["alerts"] += 1
+            if row["rule_level"] > line["level"]:
+                line.update(level=row["rule_level"], ruleId=row["rule_id"])
             continue
-        alerts.append({
-            "id": row["wazuh_alert_id"],
+        line = {
+            "id": row["wazuh_alert_id"],  # the newest alert: Explain covers its whole group
             "time": local_time(row["timestamp"]),
+            "timestamp": datetime.fromisoformat(row["timestamp"]).isoformat(),  # standard ISO for the browser
             "level": row["rule_level"],
             "ruleId": row["rule_id"],
             "description": row["rule_description"],
-            "review": tag,
-        })
-    alerts.sort(key=lambda a: a["review"] != "flagged")  # stable: flagged first, newest first
-    return alerts, hidden
+            "review": review_tag(reviews.get(key), row["timestamp"]),
+            "group": None,
+        }
+        if is_package_group(key):
+            summary = package_summary(conn, key)
+            line.update(description=group_title(summary), group={
+                "package": summary["package"], "version": summary["version"],
+                "vulnerabilities": summary["total"], "alerts": 1})
+            packages[key] = line
+        lines.append(line)
+    hidden = sum(line["review"] == "hidden" for line in lines)
+    lines = [line for line in lines if line["review"] != "hidden"]
+    lines.sort(key=lambda a: a["review"] != "flagged")  # stable: flagged first, newest first
+    return lines, hidden
 
 
 def recent_alerts(conn: sqlite3.Connection, agent_id: str, now: datetime) -> list[dict]:
     """Return an agent's open alerts from the last 24 hours (see split_alerts)."""
     return split_alerts(conn, agent_id, now)[0]
+
+
+def device_alerts(conn: sqlite3.Connection, device_id: str, range_: str = "24h",
+                  severities: tuple[str, ...] = SEVERITIES, now: datetime | None = None) -> dict:
+    """A Windows device's open alert lines for its page: one time range, chosen severities.
+
+    `counts` covers every severity in the range, so the page can show how many
+    low alerts the filter leaves out; `alerts` holds at most DEVICE_ALERT_LIMIT
+    lines of the chosen severities (flagged first, then high to low, then newest). Raises ValueError
+    for a bad device, range or severity.
+    """
+    now = now or datetime.now(timezone.utc)
+    if not device_id.startswith("agent-"):
+        raise ValueError("Only Windows devices (agent-...) have alerts")
+    check_filter(range_, severities)
+    lines, hidden = split_alerts(conn, device_id.removeprefix("agent-"), now, ALERT_RANGES[range_])
+    counts, chosen = filter_lines(lines, severities)
+    return {"range": range_, "counts": counts, "hidden": hidden, "total": len(chosen),
+            "alerts": chosen[:DEVICE_ALERT_LIMIT]}
+
+
+def check_filter(range_: str, severities: tuple[str, ...]) -> None:
+    """Raise ValueError for an unknown time range or severity."""
+    if range_ not in ALERT_RANGES:
+        raise ValueError(f"range must be one of: {', '.join(ALERT_RANGES)}")
+    if bad := [s for s in severities if s not in SEVERITIES]:
+        raise ValueError(f"severity must be among: {', '.join(SEVERITIES)} (got {', '.join(bad)})")
+
+
+def filter_lines(lines: list[dict], severities: tuple[str, ...]) -> tuple[dict[str, int], list[dict]]:
+    """Count lines per severity, and keep those of the chosen severities in page order.
+
+    Order: flagged first, then the most severe, then newest (lines arrive newest first),
+    so a few high items never sink below many medium ones. Severity comes from the
+    rule level only.
+    """
+    rank = {"high": 0, "medium": 1, "low": 2}
+    chosen = [line for line in lines if severity_from_level(line["level"]) in severities]
+    chosen.sort(key=lambda line: (line["review"] != "flagged", rank[severity_from_level(line["level"])]))
+    return alert_counts(lines), chosen
 
 
 def list_alerts(conn: sqlite3.Connection, device_id: str | None = None, severity: str | None = None,
@@ -149,7 +211,7 @@ def list_alerts(conn: sqlite3.Connection, device_id: str | None = None, severity
         raise ValueError(f"limit must be between 1 and {MAX_ALERT_LIMIT}")
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = conn.execute(
-        "SELECT wazuh_alert_id, agent_id, timestamp, rule_id, rule_level, rule_description "
+        "SELECT wazuh_alert_id, agent_id, timestamp, rule_id, rule_level, rule_description, group_key "
         f"FROM alerts {where} ORDER BY timestamp DESC LIMIT ?",
         (*params, limit),
     )
@@ -167,7 +229,7 @@ def list_alerts(conn: sqlite3.Connection, device_id: str | None = None, severity
             "level": row["rule_level"],
             "ruleId": row["rule_id"],
             "description": row["rule_description"],
-            "review": review_tag(reviews[agent].get(f"wazuh:{agent}:{row['rule_id']}"), row["timestamp"]),
+            "review": review_tag(reviews[agent].get(row["group_key"]), row["timestamp"]),
         })
     return alerts
 
@@ -298,14 +360,22 @@ def split_dns(conn: sqlite3.Connection, dns_id: str, addresses: list[str], now: 
     return events, hidden
 
 
-def device_network(dns_id: str, now: datetime | None = None) -> dict | None:
-    """A device's DNS activity: its addresses, when it was seen, and its recent DNS events.
+def device_network(dns_id: str, now: datetime | None = None, range_: str | None = None,
+                   severities: tuple[str, ...] = SEVERITIES) -> dict | None:
+    """A device's DNS activity: its addresses, when it was seen, and its open DNS events.
 
-    None if the id is not a DNS device id. Read from SQLite only, so it never calls the DNS server.
+    `range_` (a key of ALERT_RANGES; None for all stored events) and `severities` filter
+    the events as on the alert list: `counts` covers every severity in the range,
+    `events` the chosen ones (flagged first, then high to low, then newest).
+    None if the id is not a DNS device id; ValueError for a bad filter.
+    Read from SQLite only, so it never calls the DNS server.
     """
     if not dns_id.startswith(DNS_ID_PREFIX):
         return None
+    if range_ is not None:
+        check_filter(range_, severities)
     now = now or datetime.now(timezone.utc)
+    since = now - ALERT_RANGES[range_] if range_ else None
     conn = connect(settings.database_path)
     try:
         name, addresses = dns_addresses(conn, dns_id)
@@ -313,15 +383,19 @@ def device_network(dns_id: str, now: datetime | None = None) -> dict | None:
         first, last = conn.execute(
             f"SELECT MIN(first_seen), MAX(last_seen) FROM dns_clients WHERE address IN ({marks})", addresses
         ).fetchone()
-        events, hidden = split_dns(conn, dns_id, addresses, now)
+        events, hidden = split_dns(conn, dns_id, addresses, now, since)
     finally:
         conn.close()
+    counts, chosen = filter_lines(events, severities)
     return {
         "name": name,
         "addresses": addresses,
         "firstSeen": first,
         "lastSeen": last,
-        "events": events[:POSTURE_EVENT_LIMIT],
+        "range": range_,
+        "counts": counts,
+        "total": len(chosen),
+        "events": chosen[:DEVICE_ALERT_LIMIT],
         "hiddenCount": hidden,
     }
 

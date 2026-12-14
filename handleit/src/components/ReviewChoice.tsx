@@ -12,11 +12,13 @@ const OUTCOMES: [ReviewOutcome, string][] = [
 /**
  * After Llama's conclusion: the user decides what happens to the alert.
  * "I'm worried" shows a fixed list of steps (from the backend, not the AI).
+ * For a vulnerable package (`similar` alerts), hiding covers all of the package's alerts.
  */
-export function ReviewChoice({ explanationId, review, deviceId, onChange }: {
+export function ReviewChoice({ explanationId, review, deviceId, similar = 0, onChange }: {
   explanationId: number
   review: Review | null
   deviceId: string
+  similar?: number // a package's known vulnerabilities; 0 for a single alert or rule
   onChange: (review: Review) => void
 }) {
   const [busy, setBusy] = useState<ReviewOutcome | null>(null)
@@ -44,7 +46,9 @@ export function ReviewChoice({ explanationId, review, deviceId, onChange }: {
         </p>
       )}
       <div className="outcomes">
-        {OUTCOMES.map(([outcome, label]) => (
+        {OUTCOMES.map(([outcome, fixedLabel]) => {
+          const label = outcome === 'hidden' && similar > 0 ? 'Looks fine, hide all similar alerts' : fixedLabel
+          return (
           <button
             key={outcome}
             type="button"
@@ -55,8 +59,15 @@ export function ReviewChoice({ explanationId, review, deviceId, onChange }: {
           >
             {label}
           </button>
-        ))}
+          )
+        })}
       </div>
+      {similar > 0 && (
+        <p className="muted small">
+          “Hide all similar alerts” hides every alert for this package version ({similar} known
+          vulnerabilit{similar === 1 ? 'y' : 'ies'}), now and on later scans. A new high-severity vulnerability brings it back.
+        </p>
+      )}
       {error && <p className="muted">{error}</p>}
 
       {review?.worriedSteps && review.status !== 'came_back' && (
