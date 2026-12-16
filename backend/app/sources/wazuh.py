@@ -31,6 +31,7 @@ class WazuhSource:
         self._client = client
         self._alerts_path = alerts_path
         self._macs: dict[str, str] = {}  # agent id -> MAC; a MAC does not change
+        self._tailscale: dict[str, str] = {}  # agent id -> Tailscale address
 
     def _api(self) -> WazuhClient:
         if self._client is None:
@@ -49,7 +50,8 @@ class WazuhSource:
         devices = []
         for index, agent in enumerate(agents):
             alerts, hidden = split_alerts(conn, agent.id, now)
-            devices.append(windows_device(agent, index, self._mac_for(agent), alerts, now, hidden))
+            devices.append(windows_device(agent, index, self._mac_for(agent), alerts, now, hidden,
+                                          ip=self._tailscale_for(agent)))
         return devices
 
     def collect(self, conn: sqlite3.Connection, now: datetime) -> int:
@@ -61,6 +63,18 @@ class WazuhSource:
             return ingest_once(conn, path)
         except OSError as exc:
             raise SourceUnavailable(f"Cannot read the Wazuh alerts file: {exc}") from exc
+
+    def _tailscale_for(self, agent: Agent) -> str:
+        """Look up an agent's Tailscale address once and remember it; '' if it has none (yet)."""
+        if agent.id not in self._tailscale:
+            try:
+                address = self._api().get_tailscale_ip(agent)
+            except WazuhError:
+                return ""  # inventory unavailable: show Wazuh's registered address
+            if not address:
+                return ""  # not cached: Tailscale may be installed later
+            self._tailscale[agent.id] = address
+        return self._tailscale[agent.id]
 
     def _mac_for(self, agent: Agent) -> str:
         """Look up an agent's MAC once and remember it; '' if the inventory lacks it."""
@@ -76,14 +90,17 @@ class WazuhSource:
 
 
 def windows_device(agent: Agent, index: int, mac: str, alerts: list[dict], now: datetime,
-                   hidden: int = 0) -> dict:
-    """Turn one Wazuh agent and its open alerts into a frontend `Device`."""
+                   hidden: int = 0, ip: str = "") -> dict:
+    """Turn one Wazuh agent and its open alerts into a frontend `Device`.
+
+    `ip` is the agent's Tailscale address if it has one; otherwise Wazuh's registered address is shown.
+    """
     return {
         "id": f"{WazuhSource.id_prefix}{agent.id}",
         "name": agent.name,
         "kind": "laptop",  # Wazuh does not report the form factor
         "os": agent.os_name,
-        "ip": agent.ip or None,
+        "ip": ip or agent.ip or None,
         "mac": mac or None,
         "status": "online" if agent.status == "active" else "offline",
         "source": WazuhSource.label,

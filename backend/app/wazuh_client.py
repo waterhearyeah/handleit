@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import settings
+from app.tailscale import is_tailscale
 
 MANAGER_AGENT_ID = "000"  # the manager lists itself as agent 000
 AGENT_FIELDS = "id,name,ip,status,os.name,os.version,lastKeepAlive"
@@ -122,6 +123,16 @@ class WazuhClient:
                 )
             )
         return agents
+
+    def get_tailscale_ip(self, agent: Agent) -> str:
+        """Return the agent's Tailscale address from its inventory (syscollector netaddr), or ''.
+
+        The lab's devices reach each other over Tailscale, so this is the address
+        to show; Wazuh's own `ip` is whichever address the agent registered from.
+        """
+        addresses = self._get(f"/syscollector/{agent.id}/netaddr", params={"limit": 500})
+        return next((item["address"] for item in addresses["data"]["affected_items"]
+                     if is_tailscale(item.get("address"))), "")
 
     def get_mac(self, agent: Agent) -> str:
         """Return the MAC of the network adapter that holds the agent's IP, or ''.

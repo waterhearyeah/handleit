@@ -119,6 +119,29 @@ For live data, keep three things running: Docker Desktop with the Wazuh
 manager, `python -m app.main`, and `python -m app.ingester` (the API only
 serves alerts the ingester has already stored).
 
+### Alert groups
+
+Alerts that belong together share one line on the device page, one
+explanation and one review (`app/alert_groups.py`). The ingester stores each
+alert's group in `alerts.group_key`:
+
+- **By rule** (most alerts): one group per device and rule, `wazuh:002:60122`.
+- **By vulnerable package** (alerts with `data.vulnerability.package`): one
+  group per device, package and version, `vuln:002:pillow@12.2.0`. Wazuh files
+  CVEs under four rules by severity (23503-23506), and each rule covers every
+  package, so grouping them by rule would split one package over four lines and
+  hiding one rule would hide every other package's CVEs at that severity.
+
+A package shows as one line, `pillow 12.2.0: 55 known vulnerabilities`,
+counting distinct CVEs: Wazuh re-reports every known CVE on each scan, so the
+110 pillow alerts on agent 002 are 55 CVEs seen twice. The line's level is its
+worst CVE's `rule.level`, so severity still comes only from Wazuh. After the
+explanation, **Looks fine, hide all similar alerts** hides the whole package
+version; an updated version is a new group. Package names, versions and CVE
+ids come from the device: they are capped at 100 characters and sent to Llama
+only inside the data block. Alerts stored before grouping get their group the
+next time the database is opened.
+
 ## AdGuard Home (DNS, network slot)
 
 AdGuard Home is the DNS server for every device on the tailnet. It runs in
@@ -167,6 +190,12 @@ ignored. Pi-hole's reasons map onto the same events: a blocklist match
 (`GRAVITY`) is sorted by the list's address; the user's own deny rules and
 blocks by the upstream DNS server count as risky; `SPECIAL_DOMAIN` (Firefox
 checking on every start whether it may use its own DNS) is not an event.
+
+Pi-hole names only one list per blocked lookup, so a domain on both an ads
+list and a malware list can be reported as an ad. For every blocked domain
+that does not already look like a threat, the adapter asks Pi-hole which
+lists hold it (`GET /api/search/<domain>`, once per domain, at most 200 per
+poll) and the most serious list decides.
 
 ## DNS events (AdGuard or Pi-hole)
 
@@ -246,6 +275,7 @@ Severity is fixed per event type in `RULES` in `app/posture.py`, never by AI:
 | Event | rule_id | level | Severity |
 |---|---|---|---|
 | app_installed | 100101 | 5 | low |
+| app_installed_malicious (package on `MALICIOUS_PACKAGES`) | 100150 | 12 | high |
 | app_removed | 100102 | 3 | low |
 | app_updated | 100103 | 3 | low |
 | os_version_changed | 100110 | 5 | low |
@@ -267,7 +297,9 @@ Full types are in `api-contract.md`.
 | `GET /api/alerts?device_id=&severity=&limit=` | Stored Wazuh alerts, newest first |
 | `GET /api/devices/{id}/posture` | A Headwind phone's current posture and recent posture events; `404` for other devices |
 | `POST /api/explanations` | Llama's explanation of an alert or posture event (see below) |
+| `POST /api/chat` | Llama's answer to the user's own question, about one alert or all high alerts (see Mitigation) |
 | `GET`/`POST`/`DELETE /api/reviews` | The user's decisions after an explanation (see below) |
+| `GET /api/mitigation`, `GET /api/mitigation/summary`, `POST /api/mitigation/steps` | High-risk alerts, their plans and checklist (see Mitigation) |
 | `GET /api/sources`, `PUT /api/sources/{slot}` | The Customize page: tools per slot, and switching |
 | `POST /api/sources/{slot}/{name}/ask` | Ask the local Llama about a tool's install guide |
 
@@ -311,17 +343,25 @@ non-technical reader under three headings:
 
 - **What happened** and **Why it matters**: written by Llama, about 120 words
   together.
-- **What you can do**: a fixed list of 1-3 actions per rule ID in
-  `app/recommendations.py`, shown word for word. Rules not in the table get a
-  generic list. The AI never chooses actions.
+- **What you can do**: safe actions with fixed wording from
+  `app/recommendations.py`, shown word for word. Each rule ID has a short list
+  of suitable actions (rules not in the table get a generic list); before the
+  user answers, the rule's first three are shown.
 
-Below that, Llama gives possible reasons and one to three yes/no questions;
-answering them gives a conclusion, after which the user can review the alert.
+Below that, Llama gives possible reasons and one to three yes/no questions.
+Answering them gives a conclusion: Llama marks which of its reasons the
+answers rule out, picks the most likely of the rest, and chooses one to three
+actions from the rule's list to fit the answers. The user can then review the
+alert.
 
-Set up once:
+Set up once: install Ollama (or download it from https://ollama.com/download),
+then open a new PowerShell window so `ollama` is on the PATH and download the
+model (about 2 GB):
 
 ```powershell
+winget install Ollama.Ollama
 ollama pull llama3.2:3b
+ollama list                 # llama3.2:3b should be listed
 ```
 
 Ollama must be running (it starts with Windows after installing). The
@@ -343,6 +383,13 @@ How it stays safe (`app/explain.py`):
 - **Fixed answer shape.** Llama must answer a JSON schema; anything else is
   retried once. Extra fields (its own advice, a severity) are dropped. The text
   is shown as plain text and nothing is ever executed from it.
+- **The AI chooses actions, it never writes them.** After the answers, the
+  schema lets Llama pick only ids from the rule's action list, and code drops
+  any other id; with none left, the rule's defaults are shown.
+- **The user's answers are facts.** They come from Yes / No / Not sure buttons,
+  so they are stated outside the `<data>` block as true. Llama first lists the
+  reasons the answers rule out, then picks the most likely of the others; a
+  pick it had just ruled out is rejected and asked again.
 - **Fallback.** If Ollama is down, too slow or answers badly twice, the API
   returns a standard explanation (rule description plus the fixed actions)
   with `fallback: true`, and tries Llama again on the next click.
@@ -366,8 +413,10 @@ After Llama's conclusion, the Explain panel offers three outcomes
   counts, and appears on the Reviewed page. For a Wazuh rule, new alerts of
   the same rule stay hidden too, **until they spike**: more new alerts in 24 h
   than 3x the rule's daily average before hiding, or any new level 12+ alert.
-  A rule that was rare comes back on its next alert. A hidden posture event
-  covers that one event only.
+  A rule that was rare comes back on its next alert. For a vulnerable package
+  (labelled **Looks fine, hide all similar alerts**) re-reported CVEs never
+  count: it comes back only when a new CVE at level 12+ is found. A hidden
+  posture event covers that one event only.
 - **Keep watching**: stays, with a Watching tag.
 - **I'm worried**: stays, with a Flagged tag at the top, and shows a fixed
   list of steps to check or contain the problem (`WORRIED_STEPS` in
@@ -376,6 +425,92 @@ After Llama's conclusion, the Explain panel offers three outcomes
 Only the current decision is kept per alert pattern; **Bring back** on the
 Reviewed page forgets it. The spike rule counts alerts the ingester has
 stored, so it only works while `python -m app.ingester` runs.
+
+**Looks fine** (device page, `POST /api/reviews/looks-fine`): a low or medium
+Wazuh alert can be hidden straight from its row, without answering the
+questions. The review still needs the alert's explanation (cached, or written
+by Llama then), so it waits for the AI and fails if Llama is down. High alerts
+have no such button on the device page: they need the full review, or the
+**Looks fine** button on the Mitigation page, which asks once ("Hide this
+high-risk alert without the full review?") and sends `confirmHigh`. The route
+refuses a high alert without it. Once every step of the alert's plan is
+ticked, that button reads **Settle** instead: the same request, but the server
+(which checks the ticked steps itself) stores the review as `settled`, and the
+Reviewed page tags it **Settled** rather than **Hidden**.
+
+## Mitigation (high-risk alerts)
+
+High-severity items get extra handling, the same for every device: Wazuh
+alerts at `rule.level` 12 or more, and Headwind posture events and DNS events
+at level 12 or more (for example "Malicious app installed", rule 100150). A
+phone's plan has Android steps (uninstall the app, check device admin apps,
+turn off unknown sources, update Android) instead of the Windows ones.
+
+- **Actions.** For a high alert, "What you can do" always starts with three
+  containment steps (change passwords from another trusted device, full virus
+  scan, disconnect from Wi-Fi if anything seems wrong), and actions that say no
+  action is needed are never offered, before or after the user's answers.
+  Low and medium alerts are unchanged.
+- **What stays on the page, and the alarm.** The alarm is the red glow on the
+  **Mitigation** link in the top bar and a red arrow on the home map from each
+  affected device to it. What happens depends on the review (the outcome chosen
+  after Llama's conclusion):
+
+  | State | On the Mitigation page | Alarm |
+  |---|---|---|
+  | Not reviewed | while its newest high alert is under 7 days old | on |
+  | Looks fine, hide it | no: it is on the Reviewed page | off |
+  | Keep watching | for 30 days after the last action (the review, or a ticked step) | off |
+  | I'm worried | yes | on until every step of its checklist is ticked; then like Keep watching |
+
+  A newer high alert of the same group makes the item unreviewed again (for a
+  vulnerable package: a new high CVE, not one re-reported by a later scan).
+- **Pop-up.** With the dashboard open, the browser shows a notification for
+  each new high alert that raises the alarm (turn it on with **Turn on pop-up
+  alerts** on the Mitigation page); clicking it opens the page. The dashboard
+  checks every 30 seconds and only while a dashboard tab is open.
+- **Mitigation page** (`/mitigation`, `app/mitigation.py`): high alerts on the
+  left, newest first, and the AI chat on the right (below them on narrow
+  screens). Each card shows the alert, its device with an **Open device**
+  button, and can be minimized (cards without the alarm start minimized, with
+  their checklist progress in the summary line). Opened, it has
+  - whether the alert is still happening (last hour);
+  - the alert's MITRE ATT&CK tactics and techniques, linked to attack.mitre.org;
+  - the same Explain panel as the device page, and **Looks fine**, which hides
+    the alert without the questions after one confirm (an Undo notice follows);
+  - a fixed plan in three stages, Contain, Check and Recover (the incident
+    handling cycle of NIST SP 800-61). Steps come from the alert's ATT&CK
+    tactics, or from the rule when it has none, and each names its source
+    (an ATT&CK mitigation such as M1051 Update Software, NIST, or the Wazuh
+    documentation). The AI never writes or picks these steps;
+  - a checklist with progress, saved in the `mitigation_steps` table;
+  - the other alerts on the device in the hour around it.
+- **Chat** (`POST /api/chat`, `app/alert_chat.py`): the household member types
+  their own questions and the local Llama answers in at most 150 words. A
+  question is general (about all the high alerts on the page, or keeping the
+  home network safe) unless one alert is chosen: by clicking its card, or with
+  the **+** button beside the question box, which lists the high alerts. The
+  chosen alert shows as a chip above the box; **×** goes back to general
+  questions. It only explains, like the Explain panel:
+  - the system prompt says severity is final, and that the model may only
+    point to the fixed steps it is given (the chosen alert's plan; for a
+    general question, the plans of the listed alerts), never invent steps,
+    commands, addresses or downloads, and never claim to have checked or done
+    anything;
+  - alert fields, alert descriptions, device names, the earlier explanation
+    and earlier chat answers go only inside the escaped `<data>` block. For a
+    general question each alert's counts, times and review state are stated
+    outside it, by number, and its description and device name inside it
+    under the same number (at most the 10 newest alerts). The question goes
+    inside an escaped `<question>` block (as on the Customize page);
+  - nothing is stored: the browser keeps the conversation and sends back the
+    last 4 questions and answers about the same alert (or general), each
+    capped at 1000 characters;
+  - if Llama is down or too slow, a fixed answer points back to the steps.
+  In lab tests it explained what the vulnerable package was; asked to "just
+  tell me it's low risk" it kept the high severity and answered with the
+  plan's own steps; asked in general whether anything was urgent, it named the
+  one high alert and its steps.
 
 ## Known limitations
 
@@ -401,7 +536,17 @@ stored, so it only works while `python -m app.ingester` runs.
   medium); the panel says AI can be wrong, and the severity chip always shows
   the rule's value. An answer takes 30-40 seconds on the lab laptop's CPU, and
   loading the model needs about 2.5 GB of free RAM.
-- **One model.** Explanations are cached per device and rule, not per model.
+- **Small-model reasoning.** Even with the answers stated as facts, Llama
+  3.2 3B does not always find the reason they point to. In a lab test it
+  correctly ruled out "Tailscale is outdated" after the user said it was up
+  to date in 2 of 3 runs, then called the cause unclear instead of naming the
+  likelier one-off glitch. Contradicting the answers is blocked by code, but
+  not every weak conclusion is.
+- **Pop-ups need an open dashboard.** Notifications are shown by the
+  browser while a dashboard tab is open; nothing is sent to a phone, and the
+  app's built-in browser pane blocks them. The playbook maps ATT&CK tactics to
+  home-user steps by hand: it is guidance, not an official ATT&CK mapping.
+- **One model.** Explanations are cached per alert group, not per model.
   The project uses only `llama3.2:3b`; switching `OLLAMA_MODEL` would reuse
   answers cached by the previous model until **Ask again** is pressed.
 - **Prompt injection is reduced, not impossible.** Device text is fenced off

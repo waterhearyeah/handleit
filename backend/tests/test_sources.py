@@ -41,6 +41,9 @@ class FakeWazuh:
     def get_mac(self, agent):
         return "AA:BB:CC:DD:EE:FF"
 
+    def get_tailscale_ip(self, agent):
+        return ""
+
 
 class FakeHeadwind:
     """Plays Headwind's device search: one phone, or an error."""

@@ -257,3 +257,44 @@ def test_get_mac_picks_the_adapter_holding_the_agent_ip():
     assert client.get_mac(AGENT) == "94:BB:43:15:A4:5C"
     other = Agent("001", "x", "10.0.0.9", "active", "", "", "")
     assert client.get_mac(other) == ""  # no adapter has that IP
+
+
+def test_get_tailscale_ip_picks_the_100_64_address_from_the_inventory():
+    def fake_wazuh(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/security/user/authenticate":
+            return httpx.Response(200, text="token")
+        items = [{"iface": "Ethernet0", "address": "192.168.186.136"},
+                 {"iface": "Ethernet0", "address": "fe80::1"},
+                 {"iface": "Tailscale", "address": "100.93.37.31"}]
+        return httpx.Response(200, json={"data": {"affected_items": items}})
+
+    client = WazuhClient("https://wazuh.test:55000", "user", "secret", transport=httpx.MockTransport(fake_wazuh))
+
+    assert client.get_tailscale_ip(AGENT) == "100.93.37.31"
+
+
+def test_a_windows_device_shows_its_tailscale_address_when_it_has_one():
+    from app.sources.wazuh import windows_device
+
+    agent = Agent("001", "monitor1", "192.168.186.136", "active", "Windows 11", "10", "")
+    now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+
+    assert windows_device(agent, 0, "", [], now, ip="100.93.37.31")["ip"] == "100.93.37.31"
+    assert windows_device(agent, 0, "", [], now)["ip"] == "192.168.186.136"  # no Tailscale: Wazuh's address
+
+
+def test_dns_twin_supplies_the_tailscale_address_when_the_inventory_has_none():
+    from app.devices import attach_network
+
+    counts = {"low": 0, "medium": 0, "high": 0}
+    laptop = {"ip": "192.168.186.136", "alertCounts": dict(counts), "hiddenCount": 0}
+    tailscale_laptop = {"ip": "100.70.252.96", "alertCounts": dict(counts), "hiddenCount": 0}
+    phone = {"ip": None, "alertCounts": dict(counts), "hiddenCount": 0}
+    dns = {"id": "dns-100.93.37.31", "ip": "100.93.37.31", "alertCounts": dict(counts), "hiddenCount": 0}
+
+    for device in (laptop, tailscale_laptop, phone):
+        attach_network(device, dns)
+
+    assert laptop["ip"] == "100.93.37.31"  # stale inventory: the DNS server's Tailscale view wins
+    assert tailscale_laptop["ip"] == "100.70.252.96"  # already a Tailscale address: kept
+    assert phone["ip"] is None  # Headwind reports no IP; left as is

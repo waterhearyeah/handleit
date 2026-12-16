@@ -20,6 +20,7 @@ from app.db import connect
 from app.alert_groups import group_title, is_package_group, package_summary
 from app.reviews import device_reviews, review_tag
 from app.severity import severity_from_level
+from app.tailscale import is_tailscale
 
 log = logging.getLogger("handleit.devices")
 
@@ -83,8 +84,16 @@ def list_devices(now: datetime | None = None) -> list[dict]:
 
 
 def attach_network(device: dict, dns_device: dict) -> None:
-    """Show a DNS device's events on the host or mobile device with the same name."""
+    """Show a DNS device's events on the host or mobile device with the same name.
+
+    If the device shows an address that is not a Tailscale one (an agent whose
+    inventory predates Tailscale, say) and the DNS server sees it at a Tailscale
+    address, that address is shown instead. Phones keep `ip: null`: Headwind
+    does not report one.
+    """
     device["networkId"] = dns_device["id"]
+    if device.get("ip") and not is_tailscale(device["ip"]) and is_tailscale(dns_device.get("ip")):
+        device["ip"] = dns_device["ip"]
     for severity, count in dns_device["alertCounts"].items():
         device["alertCounts"][severity] += count
     device["hiddenCount"] += dns_device["hiddenCount"]
